@@ -1,0 +1,8 @@
+{
+  "name": "Remix ThiBoost - Social Media Growth \u0026 SMM Panel",
+  "description": "Panneau de marketing pour réseaux sociaux (SMM Panel) automatisé pour Instagram, TikTok, YouTube, Facebook, X, Telegram et Spotify, avec gestion de commandes, portefeuille multi-devises, suivi en temps réel, API revendeur et assistant d\u0027optimisation IA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
