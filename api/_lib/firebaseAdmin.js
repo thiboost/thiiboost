@@ -239,5 +239,5 @@ export function resolveBaseUrl(req) {
   const proto = String(req.headers?.['x-forwarded-proto'] || 'https').split(',')[0].trim();
   const host = String(req.headers?.['x-forwarded-host'] || req.headers?.host || '').split(',')[0].trim();
   if (host) return `${proto === 'http' ? 'http' : 'https'}://${host}`;
-  return 'https://thiboost.online';
+  return 'https://panel.thiboost.online';
 }

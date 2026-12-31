@@ -157,7 +157,12 @@ function isAllowedCorsOrigin(origin: string, reqHost?: string): boolean {
     const cleanReqHost = String(reqHost || '').split(':')[0].trim().toLowerCase();
     if (cleanReqHost && host === cleanReqHost) return true;
     if (host === 'localhost' || host === '127.0.0.1') return true;
-    if (host === 'thiboost.online' || host === 'www.thiboost.online' || host === 'comthiboost.ai.studio') {
+    if (
+      host === 'panel.thiboost.online' ||
+      host === 'thiboost.online' ||
+      host === 'www.thiboost.online' ||
+      host === 'comthiboost.ai.studio'
+    ) {
       return true;
     }
     if (
@@ -3578,7 +3583,7 @@ function getSafeAppBaseUrl(req: express.Request): string {
       const oh = parsedOrigin.hostname.toLowerCase();
       if (
         parsedOrigin.protocol === 'https:' &&
-        (oh === 'thiboost.online' || oh === 'www.thiboost.online')
+        (oh === 'panel.thiboost.online' || oh === 'thiboost.online' || oh === 'www.thiboost.online')
       ) {
         return parsedOrigin.origin;
       }
@@ -10561,6 +10566,9 @@ function resolvePublicBaseUrl(req: express.Request): string {
   const isSafeHostFormat = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost);
   const cleanHost = isSafeHostFormat ? rawHost.split(':')[0].trim().toLowerCase() : '';
 
+  if (cleanHost === 'panel.thiboost.online') {
+    return 'https://panel.thiboost.online';
+  }
   if (cleanHost === 'thiboost.online' || cleanHost === 'www.thiboost.online') {
     return 'https://thiboost.online';
   }
@@ -10590,7 +10598,7 @@ function resolvePublicBaseUrl(req: express.Request): string {
       // ignore invalid configured URL
     }
   }
-  return 'https://comthiboost.ai.studio';
+  return 'https://panel.thiboost.online';
 }
 
 app.get('/robots.txt', (req, res) => {
@@ -10870,10 +10878,12 @@ async function startServer() {
         const baseHost = baseUrl.replace(/^https?:\/\//, '');
         const buildId = getAppBuildId({ preferDistManifest: true });
         let html = fs.readFileSync(distIndexPath, 'utf8');
-        if (baseUrl && baseUrl !== 'https://thiboost.online') {
+        if (baseUrl && baseUrl !== 'https://panel.thiboost.online') {
           html = html
+            .replace(/https:\/\/panel\.thiboost\.online/g, baseUrl)
             .replace(/https:\/\/thiboost\.online/g, baseUrl)
-            .replace(/(?<!@)\bthiboost\.online\b/gi, baseHost);
+            .replace(/(?<!@)panel\.thiboost\.online/gi, baseHost)
+            .replace(/(?<!@)(?<!\.)\bthiboost\.online\b/gi, baseHost);
         }
         html = injectBuildIdIntoHtml(html, buildId);
         res.setHeader('Content-Type', 'text/html; charset=utf-8');

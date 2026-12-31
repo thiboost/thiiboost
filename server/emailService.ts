@@ -160,10 +160,10 @@ export function generateDepositConfirmationEmailHtml(data: DepositEmailData): st
   const amountFCFA = data.amountLocal
     ? `${Number(data.amountLocal).toLocaleString('fr-FR')} ${safeCurrency}`
     : `${Math.round(Number(data.amountUSD || 0) * 600).toLocaleString('fr-FR')} FCFA`;
-  const rawAppUrl = (process.env.APP_URL || 'https://thiboost.online').trim();
+  const rawAppUrl = (process.env.APP_URL || 'https://panel.thiboost.online').trim();
   const appUrl = /^https?:\/\//i.test(rawAppUrl) && !rawAppUrl.includes('MY_APP_URL')
     ? escapeEmailHtml(rawAppUrl)
-    : 'https://thiboost.online';
+    : 'https://panel.thiboost.online';
   const safeTxId = escapeEmailHtml(data.transactionId);
   const safeInvoice = escapeEmailHtml(data.invoiceNumber);
   const safeMethod = escapeEmailHtml(data.paymentMethod);

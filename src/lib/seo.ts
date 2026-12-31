@@ -12,11 +12,14 @@ export const DEFAULT_APP_DESCRIPTION =
 export const DEFAULT_APP_KEYWORDS =
   'thiboost, Thiboost, ThiBoost, Thiboost NP, thiboost app, thiboost smm, thiboost panel, Thiboost Africa, SMM Panel Cameroun, SMM Panel Afrique, boost TikTok Instagram Facebook YouTube Telegram, carte bancaire virtuelle Visa MasterCard 5000 FCFA, numéro virtuel OTP eSIM, thiboostPay 200 FCFA, 1 USD 600 FCFA, API revendeur SMM v2';
 
-const FALLBACK_PUBLIC_ORIGIN = 'https://comthiboost.ai.studio';
+const FALLBACK_PUBLIC_ORIGIN = 'https://panel.thiboost.online';
 
 export function getPublicAppOrigin(): string {
   if (typeof window === 'undefined') return FALLBACK_PUBLIC_ORIGIN;
   const host = window.location.hostname.toLowerCase();
+  if (host === 'panel.thiboost.online') {
+    return 'https://panel.thiboost.online';
+  }
   if (host === 'thiboost.online' || host === 'www.thiboost.online') {
     return 'https://thiboost.online';
   }
@@ -31,6 +34,9 @@ export function getPublicAppOrigin(): string {
 export function getShareableAppOrigin(): string {
   if (typeof window === 'undefined') return FALLBACK_PUBLIC_ORIGIN;
   const host = window.location.hostname.toLowerCase();
+  if (host === 'panel.thiboost.online') {
+    return 'https://panel.thiboost.online';
+  }
   if (host === 'thiboost.online' || host === 'www.thiboost.online') {
     return 'https://thiboost.online';
   }
