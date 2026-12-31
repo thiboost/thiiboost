@@ -5,6 +5,9 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI, FunctionDeclaration, Type, ThinkingLevel } from '@google/genai';
+import amarboostApiHandler from './api/amarboost.js';
+import saspayApiHandler from './api/saspay.js';
+import geminiApiHandler from './api/gemini.js';
 import {
   getAppBuildId,
   injectBuildIdIntoHtml,
@@ -10825,6 +10828,11 @@ app.get('/.well-known/ai-plugin.json', (req, res) => {
     llms_full_txt_url: `${baseUrl}/llms-full.txt`,
   });
 });
+
+// Vercel-compatible serverless API routes (also served directly by Express)
+app.all('/api/amarboost', (req, res) => amarboostApiHandler(req, res));
+app.all('/api/saspay', (req, res) => saspayApiHandler(req, res));
+app.all('/api/gemini', (req, res) => geminiApiHandler(req, res));
 
 // Ensure unknown /api/* endpoints always return JSON 404 instead of SPA HTML
 app.all('/api/*', (req, res) => {

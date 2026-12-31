@@ -306,10 +306,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   // Synchronize initial mode when modal opens and pre-fill remembered identifier
   useEffect(() => {
     if (isOpen) {
-      setMode(initialMode);
-      if (initialMode !== 'signin') {
-        setAuthChannel('phone');
-      }
+      setMode(initialMode === 'signup' ? 'signup' : 'signin');
+      setAuthChannel('google');
       setError(null);
       setSuccessMsg(null);
       setAdminNeedsSetup(false);
@@ -1292,25 +1290,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         errMessage.includes('auth/popup-closed-by-user') ||
         errMessage.includes('auth/cancelled-popup-request')
       ) {
-        setError('La fenêtre Google a été fermée. Vous pouvez réessayer ou vous inscrire avec votre Numéro Mobile.');
+        setError('La fenêtre Google a été fermée avant la fin de la connexion. Veuillez réessayer.');
         return;
       }
       if (errCode === 'auth/popup-blocked' || errMessage.includes('auth/popup-blocked')) {
-        setError('Votre navigateur a bloqué la fenêtre Google. Autorisez les pop-ups pour continuer avec Google ou utilisez l’onglet Numéro Mobile.');
+        setError('Votre navigateur a bloqué la fenêtre Google. Autorisez les pop-ups pour continuer avec Google.');
         return;
       }
       if (errCode === 'auth/unauthorized-domain' || errMessage.includes('auth/unauthorized-domain')) {
-        setAuthChannel('phone');
         setError(
-          `Ce domaine (${window.location.hostname}) n’est pas encore autorisé dans Firebase Auth pour Google Sign-In. Utilisez votre numéro mobile ou ajoutez ce domaine dans la console Firebase.`
+          `Ce domaine (${window.location.hostname}) n’est pas encore autorisé dans Firebase Auth pour Google Sign-In. Ajoutez-le dans la console Firebase.`
         );
         return;
       }
       if (errCode === 'auth/operation-not-allowed' || errMessage.includes('auth/operation-not-allowed')) {
-        setError('La connexion Google n’est pas encore activée dans Firebase Authentication. Utilisez votre numéro mobile en attendant.');
+        setError('La connexion Google n’est pas encore activée dans Firebase Authentication.');
         return;
       }
-      setError(err?.message || 'Échec de l’authentification Google. Vous pouvez utiliser votre Numéro Mobile.');
+      setError(err?.message || 'Échec de l’authentification Google. Veuillez réessayer.');
     } finally {
       setLoading(false);
     }
@@ -1346,83 +1343,57 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <BrandLogo size="lg" showText={false} />
           </div>
           <h2 className="text-xl font-black tracking-tight text-white">
-            {mode === 'signup'
-              ? 'Créer votre compte'
-              : mode === 'reset_secret'
-              ? 'Modifier mon Code Secret'
-              : 'Connexion Espace Client'}
+            {mode === 'signup' ? 'Créer votre compte' : 'Connexion Espace Client'}
           </h2>
           <p className="text-xs text-amber-200/90 mt-1">
             {mode === 'signup'
-              ? 'Inscription rapide avec votre numéro mobile ou votre email'
-              : mode === 'reset_secret'
-              ? 'Définissez un nouveau code secret ou mot de passe pour vos appareils'
-              : 'Accédez à votre portefeuille et vos commandes en toute sécurité'}
+              ? 'Inscription rapide et sécurisée uniquement avec votre compte Google'
+              : 'Connectez-vous en un clic avec votre compte Google'}
           </p>
         </div>
 
         {/* Mode Selector Tabs (Se Connecter / S'inscrire) */}
-        {mode !== 'reset_secret' ? (
-          <div className="flex border-b border-slate-200 bg-slate-50/70 p-1 gap-1">
-            <button
-              id="auth-tab-signin"
-              type="button"
-              onClick={() => {
-                setMode('signin');
-                setError(null);
-              }}
-              className={`flex-1 min-h-[40px] py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                mode === 'signin'
-                  ? 'bg-white text-indigo-900 shadow-xs border border-slate-200/80 font-black'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              Se Connecter
-            </button>
-            <button
-              id="auth-tab-signup"
-              type="button"
-              onClick={() => {
-                setMode('signup');
-                setAuthChannel('phone');
-                setError(null);
-              }}
-              className={`flex-1 min-h-[40px] py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-indigo-600 text-white shadow-xs border border-indigo-600 font-black'
-                  : 'text-slate-500 hover:text-slate-800'
-              }`}
-            >
-              S'inscrire
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between border-b border-amber-200 bg-amber-50/90 px-4 py-2.5">
-            <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
-              <Key className="w-3.5 h-3.5 text-amber-600" />
-              Modifier mon mot de passe
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('signin');
-                setError(null);
-              }}
-              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"
-            >
-              ← Se Connecter
-            </button>
-          </div>
-        )}
-
-        {/* Sign-in uses Numéro Mobile / Email + Mot de passe exclusively (Google button removed from sign-in view) */}
+        <div className="flex border-b border-slate-200 bg-slate-50/70 p-1 gap-1">
+          <button
+            id="auth-tab-signin"
+            type="button"
+            onClick={() => {
+              setMode('signin');
+              setAuthChannel('google');
+              setError(null);
+            }}
+            className={`flex-1 min-h-[40px] py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+              mode === 'signin'
+                ? 'bg-white text-indigo-900 shadow-xs border border-slate-200/80 font-black'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            Se Connecter
+          </button>
+          <button
+            id="auth-tab-signup"
+            type="button"
+            onClick={() => {
+              setMode('signup');
+              setAuthChannel('google');
+              setError(null);
+            }}
+            className={`flex-1 min-h-[40px] py-2 text-xs font-bold rounded-xl transition-all cursor-pointer ${
+              mode === 'signup'
+                ? 'bg-indigo-600 text-white shadow-xs border border-indigo-600 font-black'
+                : 'text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            S'inscrire
+          </button>
+        </div>
 
         {/* Compact Reassurance Strip (Sign-up only) */}
-        {mode === 'signup' && !adminNeedsSetup && (
+        {mode === 'signup' && (
           <div className="grid grid-cols-3 divide-x divide-slate-200 bg-slate-50/90 border-b border-slate-200 text-center py-2.5 px-2">
             <div className="flex flex-col items-center gap-0.5 px-1">
               <Zap className="w-3.5 h-3.5 text-amber-500" />
-              <span className="text-[10px] font-bold text-slate-700 leading-tight">Actif en 10s</span>
+              <span className="text-[10px] font-bold text-slate-700 leading-tight">Actif en 5s</span>
             </div>
             <div className="flex flex-col items-center gap-0.5 px-1">
               <Smartphone className="w-3.5 h-3.5 text-indigo-600" />
@@ -1430,7 +1401,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
             <div className="flex flex-col items-center gap-0.5 px-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span className="text-[10px] font-bold text-slate-700 leading-tight">100% sécurisé</span>
+              <span className="text-[10px] font-bold text-slate-700 leading-tight">100% Google</span>
             </div>
           </div>
         )}
@@ -1451,649 +1422,91 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
           )}
 
-          {/* MODE: MODIFIER / RÉINITIALISER LE CODE SECRET */}
-          {mode === 'reset_secret' && (
-            <form onSubmit={handleResetSecretCode} className="space-y-3.5 animate-in fade-in duration-200">
-              <div className="p-3.5 bg-amber-50/90 border border-amber-300 rounded-2xl space-y-1">
-                <div className="flex items-center gap-2 text-xs font-black text-amber-950">
-                  <Key className="w-4 h-4 text-amber-600" />
-                  <span>Modification du Code Secret / Mot de Passe</span>
-                </div>
-                <p className="text-[11px] text-amber-900 leading-relaxed">
-                  Définissez un nouveau code secret (au moins 6 caractères ou chiffres) pour sécuriser votre compte et vous connecter sur n'importe quel appareil.
-                </p>
-              </div>
-
-              {/* Contact identifier (Phone or Email) */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Numéro de Téléphone Mobile ou Email du compte :
-                </label>
-                <div className="flex gap-2">
-                  {!phoneNumber.includes('@') && (
-                    <div className="relative w-36 shrink-0">
-                      <select
-                        value={selectedCountryCode}
-                        onChange={(e) => setSelectedCountryCode(e.target.value)}
-                        className="w-full appearance-none pl-2.5 pr-7 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 text-slate-900 cursor-pointer"
-                      >
-                        {COUNTRY_CODES.map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.flag} {c.code}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
-                  )}
-                  <div className="relative flex-1">
-                    {phoneNumber.includes('@') ? (
-                      <Mail className="w-4 h-4 text-indigo-600 absolute left-3 top-1/2 -translate-y-1/2" />
-                    ) : (
-                      <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    )}
-                    <input
-                      type={phoneNumber.includes('@') ? 'email' : 'text'}
-                      required
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="Numéro de téléphone ou email"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-bold text-slate-900"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Verification mode toggle */}
-              <div className="space-y-1.5 pt-0.5">
-                <label className="block text-xs font-bold text-slate-700">
-                  Option de modification :
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setResetOption('forgot')}
-                    className={`py-2 px-2.5 text-xs font-bold rounded-xl border text-center transition cursor-pointer ${
-                      resetOption === 'forgot'
-                        ? 'bg-amber-100 border-amber-400 text-amber-950 font-black shadow-xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    J'ai oublié mon code
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setResetOption('know_old')}
-                    className={`py-2 px-2.5 text-xs font-bold rounded-xl border text-center transition cursor-pointer ${
-                      resetOption === 'know_old'
-                        ? 'bg-amber-100 border-amber-400 text-amber-950 font-black shadow-xs'
-                        : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                    }`}
-                  >
-                    Je connais l'ancien code
-                  </button>
-                </div>
-              </div>
-
-              {resetOption === 'know_old' ? (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Ancien Code Secret / Mot de Passe :
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type={showOldSecretPassword ? 'text' : 'password'}
-                      required
-                      value={oldSecretPassword}
-                      onChange={(e) => setOldSecretPassword(e.target.value)}
-                      placeholder="Saisissez l'ancien code secret"
-                      className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-medium text-slate-900"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowOldSecretPassword(!showOldSecretPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-                    >
-                      {showOldSecretPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Nom complet, e-mail ou code parrainage du compte (Requis) :
-                  </label>
-                  <div className="relative">
-                    <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      required
-                      value={securityAccountAnswer}
-                      onChange={(e) => setSecurityAccountAnswer(e.target.value)}
-                      placeholder="Nom, e-mail ou code parrainage (ex: TB-XXXXX)"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-medium text-slate-900"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* New Secret Code */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nouveau Code Secret (au moins 6 caractères ou chiffres) :
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type={showNewSecretPassword ? 'text' : 'password'}
-                    required
-                    value={newSecretPassword}
-                    onChange={(e) => setNewSecretPassword(e.target.value)}
-                    placeholder="Nouveau mot de passe (min 6 car.)"
-                    className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-medium text-slate-900"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowNewSecretPassword(!showNewSecretPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-                  >
-                    {showNewSecretPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              {/* Confirm New Secret Code */}
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Confirmer le Nouveau Code Secret :
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type={showNewSecretPassword ? 'text' : 'password'}
-                    required
-                    value={confirmNewSecretPassword}
-                    onChange={(e) => setConfirmNewSecretPassword(e.target.value)}
-                    placeholder="Répétez le nouveau code"
-                    className="w-full pl-9 pr-10 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-medium text-slate-900"
-                  />
-                </div>
-              </div>
-
-              {/* Submit button */}
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full py-3.5 px-4 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950 text-sm font-black rounded-xl shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98] mt-2"
-              >
-                {loading ? (
-                  <RefreshCw className="w-4 h-4 animate-spin" />
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Valider mon Nouveau Code Secret</span>
-                  </>
-                )}
-              </button>
-
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('signin');
-                    setError(null);
-                  }}
-                  className="text-xs font-bold text-slate-500 hover:text-indigo-600 hover:underline cursor-pointer"
-                >
-                  ← Revenir à la Connexion
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* FIRST-RUN SUPER ADMIN SETUP FORM */}
-          {adminNeedsSetup && mode !== 'reset_secret' && (
-            <form onSubmit={handleInitialAdminClaim} className="space-y-3.5 p-4 bg-amber-50 border border-amber-300 rounded-2xl animate-in fade-in duration-200">
-              <div className="flex items-center gap-2 text-xs font-black text-amber-950">
-                <ShieldCheck className="w-4 h-4 text-amber-600" />
-                <span>Configuration Initiale Administrateur Principal</span>
-              </div>
-              <p className="text-[11px] text-amber-900 leading-relaxed">
-                Définissez maintenant votre mot de passe Administrateur Principal (min. 6 caractères). Il sera chiffré sur le serveur.
+          {/* GOOGLE-ONLY AUTHENTICATION */}
+          <div className="space-y-4 animate-in fade-in duration-200">
+            <div className="p-4 bg-slate-50 border border-slate-200/80 rounded-2xl text-center space-y-1.5">
+              <p className="text-sm font-black text-slate-900">
+                {mode === 'signup'
+                  ? 'Inscription unique par Google'
+                  : 'Connexion unique par Google'}
               </p>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Nouveau mot de passe Administrateur
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={adminSetupPassword}
-                  onChange={(e) => setAdminSetupPassword(e.target.value)}
-                  placeholder="Min. 6 caractères"
-                  className="w-full px-3 py-2.5 text-sm bg-white border border-amber-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500/20 text-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Confirmer le mot de passe Administrateur
-                </label>
-                <input
-                  type="password"
-                  required
-                  value={adminSetupConfirm}
-                  onChange={(e) => setAdminSetupConfirm(e.target.value)}
-                  placeholder="Répétez votre mot de passe"
-                  className="w-full px-3 py-2.5 text-sm bg-white border border-amber-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-500/20 text-slate-900"
-                />
-              </div>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setAdminNeedsSetup(false)}
-                  className="px-3 py-2.5 text-xs font-bold text-slate-600 bg-white border border-slate-200 rounded-xl cursor-pointer"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="flex-1 py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl cursor-pointer disabled:opacity-50"
-                >
-                  Enregistrer et Me Connecter
-                </button>
-              </div>
-            </form>
-          )}
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {mode === 'signup'
+                  ? 'Aucun mot de passe à mémoriser. Créez votre compte ThiBoost instantanément avec votre compte Google.'
+                  : 'Accédez à votre portefeuille, vos recharges et vos commandes en toute sécurité avec votre compte Google.'}
+              </p>
+            </div>
 
-          {/* CHANNEL 1: SIMPLE PHONE NUMBER OR EMAIL + PASSWORD (SIGN-IN & REDESIGNED SIGN-UP) */}
-          {!adminNeedsSetup && mode !== 'reset_secret' && (
-            <form onSubmit={handlePhonePasswordAuth} className="space-y-4 animate-in fade-in duration-200">
-              {mode === 'signup' ? (
-                <>
-                  {/* 1. Nom ou pseudo (OBLIGATOIRE) */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="auth-phone-displayname-input" className="text-xs font-extrabold text-slate-800">
-                        Nom ou pseudo <span className="text-rose-500">*</span>
-                      </label>
-                      <span
-                        className={`text-[10px] font-semibold ${
-                          displayName.trim().length >= 2 ? 'text-emerald-600' : 'text-slate-400'
-                        }`}
-                      >
-                        {displayName.trim().length >= 2 ? 'Valide' : 'Obligatoire (min. 2 car.)'}
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="auth-phone-displayname-input"
-                        type="text"
-                        autoComplete="name"
-                        required
-                        minLength={2}
-                        value={displayName}
-                        onChange={(e) => {
-                          setDisplayName(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder="Votre nom complet ou pseudo"
-                        className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400"
-                      />
-                    </div>
-                  </div>
-
-                  {/* 2. Identifiant principal */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="auth-phone-number-input" className="text-xs font-extrabold text-slate-800">
-                        Numéro Mobile ou Email <span className="text-rose-500">*</span>
-                      </label>
-                      <span className="text-[10px] font-semibold text-indigo-600">
-                        {phoneNumber.includes('@') ? 'Email détecté' : `Mobile ${selectedCountryCode}`}
-                      </span>
-                    </div>
-                    <div className="flex gap-2">
-                      {!phoneNumber.includes('@') && (
-                        <div className="relative w-[112px] shrink-0">
-                          <select
-                            id="auth-phone-country-select"
-                            value={selectedCountryCode}
-                            onChange={(e) => setSelectedCountryCode(e.target.value)}
-                            className="w-full min-h-[44px] appearance-none pl-2.5 pr-6 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-900 cursor-pointer"
-                          >
-                            {COUNTRY_CODES.map((c) => (
-                              <option key={c.code} value={c.code}>
-                                {c.flag} {c.code}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        </div>
-                      )}
-
-                      <div className="relative flex-1 min-w-0">
-                        {phoneNumber.includes('@') ? (
-                          <Mail className="w-4 h-4 text-indigo-600 absolute left-3 top-1/2 -translate-y-1/2" />
-                        ) : (
-                          <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        )}
-                        <input
-                          id="auth-phone-number-input"
-                          type={phoneNumber.includes('@') ? 'email' : 'text'}
-                          autoComplete="username"
-                          required
-                          value={phoneNumber}
-                          onChange={(e) => {
-                            setPhoneNumber(e.target.value);
-                            if (error) setError(null);
-                          }}
-                          placeholder="6XX XXX XXX ou nom@email.com"
-                          className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 2. Mot de passe & Confirmation (grille 2 colonnes sur écran moyen+) */}
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="auth-phone-password-input" className="block text-xs font-extrabold text-slate-800 mb-1">
-                          Mot de passe
-                        </label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            id="auth-phone-password-input"
-                            type={showPassword ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            required
-                            value={password}
-                            onChange={(e) => {
-                              setPassword(e.target.value);
-                              if (error) setError(null);
-                            }}
-                            placeholder="Min. 6 car."
-                            className="w-full min-h-[44px] pl-9 pr-9 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium text-slate-900 placeholder:text-slate-400"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-                          >
-                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <label htmlFor="auth-phone-confirm-password-input" className="block text-xs font-extrabold text-slate-800 mb-1">
-                          Confirmer
-                        </label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            id="auth-phone-confirm-password-input"
-                            type={showConfirmPassword ? 'text' : 'password'}
-                            autoComplete="new-password"
-                            required
-                            value={confirmPassword}
-                            onChange={(e) => {
-                              setConfirmPassword(e.target.value);
-                              if (error) setError(null);
-                            }}
-                            placeholder="Répéter"
-                            className={`w-full min-h-[44px] pl-9 pr-9 py-2.5 text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none focus:ring-2 font-medium text-slate-900 placeholder:text-slate-400 ${
-                              confirmPassword && password !== confirmPassword
-                                ? 'border-rose-300 focus:border-rose-500 focus:ring-rose-500/20'
-                                : confirmPassword && password === confirmPassword && password.length >= 6
-                                ? 'border-emerald-300 focus:border-emerald-500 focus:ring-emerald-500/20'
-                                : 'border-slate-200 focus:border-indigo-500 focus:ring-indigo-500/20'
-                            }`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                            aria-label={showConfirmPassword ? 'Masquer la confirmation' : 'Afficher la confirmation'}
-                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-                          >
-                            {showConfirmPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Live inline password validation hints */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-[11px]">
-                      <span
-                        className={`inline-flex items-center gap-1 font-semibold ${
-                          password.length >= 6 ? 'text-emerald-600' : 'text-slate-400'
-                        }`}
-                      >
-                        <Check className={`w-3 h-3 ${password.length >= 6 ? 'opacity-100' : 'opacity-40'}`} />
-                        <span>6 caractères minimum</span>
-                      </span>
-                      {confirmPassword && (
-                        <span
-                          className={`inline-flex items-center gap-1 font-semibold ${
-                            password === confirmPassword ? 'text-emerald-600' : 'text-rose-600'
-                          }`}
-                        >
-                          {password === confirmPassword ? (
-                            <>
-                              <Check className="w-3 h-3" />
-                              <span>Identiques</span>
-                            </>
-                          ) : (
-                            <span>Mots de passe différents</span>
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 4. Code parrain facultatif */}
-                  <div className="pt-3 border-t border-slate-100 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <label htmlFor="auth-phone-referral-input" className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                        Code parrain (facultatif)
-                      </label>
-                      <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
-                        Bonus parrainage +10%
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <Gift className="w-4 h-4 text-amber-500 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="auth-phone-referral-input"
-                        type="text"
-                        value={referralCodeInput}
-                        onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
-                        placeholder="Ex : TB-12345"
-                        className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-mono font-bold text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Primary Signup CTA */}
-                  <button
-                    id="auth-phone-submit-btn"
-                    type="submit"
-                    disabled={loading}
-                    className="w-full min-h-[46px] py-3.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white text-sm font-black rounded-xl shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
+            {mode === 'signup' && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="auth-google-referral-input"
+                    className="text-[11px] font-bold uppercase tracking-wider text-slate-500"
                   >
-                    {loading ? (
-                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <UserCheck className="w-4 h-4" />
-                        <span>Créer mon compte</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
+                    Code parrain (facultatif)
+                  </label>
+                  <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
+                    Bonus parrainage +10%
+                  </span>
+                </div>
+                <div className="relative">
+                  <Gift className="w-4 h-4 text-amber-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="auth-google-referral-input"
+                    type="text"
+                    value={referralCodeInput}
+                    onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
+                    placeholder="Ex : TB-12345"
+                    className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500 font-mono font-bold text-slate-900 uppercase placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400"
+                  />
+                </div>
+              </div>
+            )}
 
-                  <div className="relative flex items-center justify-center my-1">
-                    <div className="border-t border-slate-200 w-full" />
-                    <span className="bg-white px-2.5 text-[11px] font-bold text-slate-400 uppercase tracking-wider shrink-0">
-                      ou
-                    </span>
-                    <div className="border-t border-slate-200 w-full" />
-                  </div>
-
-                  <button
-                    id="auth-signup-google-btn"
-                    type="button"
-                    onClick={handleGoogleSignIn}
-                    disabled={loading}
-                    className="w-full min-h-[44px] py-3 px-4 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 text-xs font-bold rounded-xl border border-slate-300 shadow-xs flex items-center justify-center gap-2.5 transition cursor-pointer active:scale-[0.98] disabled:opacity-50"
-                  >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                      <path
-                        fill="#4285F4"
-                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
-                      />
-                    </svg>
-                    <span>S'inscrire avec Google</span>
-                  </button>
-                </>
+            <button
+              id={mode === 'signup' ? 'auth-signup-google-btn' : 'auth-signin-google-btn'}
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={loading}
+              className="w-full min-h-[48px] py-3.5 px-4 bg-white hover:bg-slate-50 text-slate-900 text-sm font-black rounded-xl border-2 border-slate-300 hover:border-indigo-500 shadow-sm flex items-center justify-center gap-3 transition-all cursor-pointer active:scale-[0.98] disabled:opacity-50"
+            >
+              {loading ? (
+                <div className="w-5 h-5 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
               ) : (
                 <>
-                  {/* Contact (Phone or Email) Input */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Numéro de Téléphone Mobile ou Email
-                    </label>
-                    <div className="flex gap-2">
-                      {!phoneNumber.includes('@') && (
-                        <div className="relative w-36 shrink-0 animate-in fade-in">
-                          <select
-                            id="auth-phone-country-select"
-                            value={selectedCountryCode}
-                            onChange={(e) => setSelectedCountryCode(e.target.value)}
-                            className="w-full appearance-none pl-2.5 pr-7 py-2.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-900 cursor-pointer"
-                          >
-                            {COUNTRY_CODES.map((c) => (
-                              <option key={c.code} value={c.code}>
-                                {c.flag} {c.code}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        </div>
-                      )}
-
-                      <div className="relative flex-1">
-                        {phoneNumber.includes('@') ? (
-                          <Mail className="w-4 h-4 text-indigo-600 absolute left-3 top-1/2 -translate-y-1/2" />
-                        ) : (
-                          <Phone className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        )}
-                        <input
-                          id="auth-phone-number-input"
-                          type={phoneNumber.includes('@') ? 'email' : 'text'}
-                          autoComplete="username"
-                          required
-                          value={phoneNumber}
-                          onChange={(e) => {
-                            setPhoneNumber(e.target.value);
-                            if (error) setError(null);
-                          }}
-                          placeholder="Numéro de téléphone ou email"
-                          className="w-full min-h-[44px] pl-9 pr-3 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-bold text-slate-900"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Password Input */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Mot de Passe
-                    </label>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="auth-phone-password-input"
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="current-password"
-                        required
-                        value={password}
-                        onChange={(e) => {
-                          setPassword(e.target.value);
-                          if (error) setError(null);
-                        }}
-                        placeholder="Votre mot de passe"
-                        className="w-full min-h-[44px] pl-9 pr-10 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 font-medium text-slate-900"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer p-1"
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                    </div>
-
-                    {/* Secret code modification shortcut */}
-                    <div className="flex items-center justify-between pt-1.5">
-                      <span className="text-[11px] text-slate-400 font-medium">Accès sécurisé</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMode('reset_secret');
-                          setError(null);
-                          setSuccessMsg(null);
-                        }}
-                        className="text-xs font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer flex items-center gap-1"
-                      >
-                        <Key className="w-3.5 h-3.5 text-amber-500" />
-                        <span>Modifier mon code secret ?</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Sign-In Submit */}
-                  <button
-                    id="auth-phone-submit-btn"
-                    type="submit"
-                    disabled={loading}
-                    className="w-full min-h-[44px] py-3.5 px-4 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white text-sm font-black rounded-xl shadow-md shadow-indigo-600/20 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98] mt-2"
-                  >
-                    {loading ? (
-                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    ) : (
-                      <>
-                        <span>Se Connecter</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </button>
-
+                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.26 21.36 7.33 24 12 24z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.25C.45 8.18 0 9.99 0 12s.45 3.82 1.25 5.42l4.03-3.15z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.33 0 3.26 2.64 1.25 6.58l4.03 3.15c.95-2.83 3.6-4.98 6.72-4.98z"
+                    />
+                  </svg>
+                  <span>
+                    {mode === 'signup' ? "S'inscrire avec Google" : 'Se connecter avec Google'}
+                  </span>
                 </>
               )}
-            </form>
-          )}
+            </button>
+
+            <p className="text-[11px] text-center text-slate-500">
+              L&apos;inscription et la connexion se font exclusivement via Google.
+            </p>
+          </div>
 
           {/* Quick toggle between Sign in & Sign up */}
-          {mode !== 'reset_secret' && (
-            <div className="text-center pt-2 border-t border-slate-100">
+          <div className="text-center pt-3 border-t border-slate-100">
             {mode === 'signup' ? (
               <p className="text-xs text-slate-500">
                 Vous avez déjà un compte ?{' '}
@@ -2101,11 +1514,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="button"
                   onClick={() => {
                     setMode('signin');
+                    setAuthChannel('google');
                     setError(null);
                   }}
                   className="font-bold text-indigo-600 hover:underline cursor-pointer"
                 >
-                  Se connecter
+                  Se connecter avec Google
                 </button>
               </p>
             ) : (
@@ -2115,36 +1529,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   type="button"
                   onClick={() => {
                     setMode('signup');
-                    setAuthChannel('phone');
+                    setAuthChannel('google');
                     setError(null);
                   }}
                   className="font-bold text-indigo-600 hover:underline cursor-pointer"
                 >
-                  Créer un compte en 10 secondes
+                  S&apos;inscrire avec Google
                 </button>
               </p>
             )}
-
-            {/* Quick Cross-Device Pairing Shortcut */}
-            <div className="pt-3">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  window.dispatchEvent(
-                    new CustomEvent('thiboost_open_device_sync', {
-                      detail: { initialTab: 'claim' },
-                    })
-                  );
-                }}
-                className="w-full min-h-[44px] py-2 px-3 rounded-xl bg-slate-50 hover:bg-indigo-50/70 text-indigo-700 hover:text-indigo-900 text-xs font-bold transition flex items-center justify-center gap-2 border border-slate-200 hover:border-indigo-300 cursor-pointer"
-              >
-                <Smartphone className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Déjà inscrit sur un autre appareil ? Synchroniser</span>
-              </button>
-            </div>
           </div>
-        )}
         </div>
 
         {/* Footer Security Badge */}
