@@ -59,6 +59,7 @@ import {
   getVirtualCardTransactions,
   saveUploadedKycImage,
   getUploadedKycImage,
+  verifyKycImageSignature,
 } from './server/virtualCardService';
 import {
   getEnumoConfig,
@@ -91,6 +92,7 @@ import {
   testEnumoWebhook,
   normalizeEmailSiteDomain,
   verifyEnumoWebhookSignature,
+  isAllowedEnumoApiUrl,
 } from './server/enumoService';
 
 import {
@@ -289,7 +291,7 @@ const DEFAULT_AMARBOOST_API_URL = 'https://amarboost.com/api/v2';
 function isValidHttpApiUrl(url?: string): boolean {
   if (!url || typeof url !== 'string') return false;
   let candidate = url.trim();
-  if (!candidate) return false;
+  if (!candidate || /[\r\n]/.test(candidate)) return false;
   if (!/^https?:\/\//i.test(candidate)) {
     if (candidate.includes('.') && !/\s/.test(candidate)) {
       candidate = `https://${candidate}`;
@@ -299,7 +301,26 @@ function isValidHttpApiUrl(url?: string): boolean {
   }
   try {
     const parsed = new URL(candidate);
-    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.includes('.');
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '0.0.0.0' ||
+      h === '::1' ||
+      h.endsWith('.local') ||
+      h.endsWith('.internal') ||
+      h.startsWith('10.') ||
+      h.startsWith('192.168.') ||
+      h.startsWith('169.254.') ||
+      h.startsWith('fc') ||
+      h.startsWith('fd') ||
+      h.startsWith('fe80') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return false;
+    }
+    return h.includes('.');
   } catch {
     return false;
   }
@@ -2364,9 +2385,20 @@ app.get('/api/auth/sync-code/:code', authRateLimiter, (req, res) => {
     return res.status(410).json({ success: false, error: 'Ce code de synchronisation a expiré.' });
   }
 
+  const rawEmail = String(entry.account?.email || '');
+  const maskedEmail = rawEmail.includes('@')
+    ? `${rawEmail.slice(0, 2)}***@${rawEmail.split('@')[1]}`
+    : undefined;
+  const rawPhone = String(entry.account?.phoneNumber || '');
+  const maskedPhone = rawPhone.length >= 6 ? `***${rawPhone.slice(-4)}` : undefined;
+
   res.json({
     success: true,
-    account: entry.account,
+    account: {
+      displayName: entry.account?.displayName || 'Membre ThiBoost',
+      email: maskedEmail,
+      phoneNumber: maskedPhone,
+    },
   });
 });
 
@@ -2422,15 +2454,27 @@ app.get('/api/push/vapid-public-key', (_req, res) => {
 
 // 2. Register Web Push Subscription from browser Service Worker
 app.post('/api/push/subscribe', (req, res) => {
-  const { subscription, userId, userEmail, userAgent } = req.body;
-  if (!subscription || !subscription.endpoint) {
+  const { subscription, userAgent } = req.body || {};
+  if (!subscription || typeof subscription.endpoint !== 'string') {
     return res.status(400).json({ success: false, error: 'Données d’abonnement Push manquantes ou invalides.' });
   }
+  try {
+    const parsedEp = new URL(subscription.endpoint);
+    if (parsedEp.protocol !== 'https:' || parsedEp.hostname === 'localhost' || parsedEp.hostname === '127.0.0.1') {
+      return res.status(400).json({ success: false, error: 'Endpoint de notification invalide.' });
+    }
+  } catch {
+    return res.status(400).json({ success: false, error: 'Endpoint de notification invalide.' });
+  }
 
+  // Only bind userId/userEmail from verified session to prevent push hijacking
   const caller = getVerifiedCallerSync(req);
-  const effectiveUid = caller?.uid || userId;
-  const effectiveEmail = caller?.email || userEmail;
-  const record = registerPushSubscription(subscription, effectiveUid, effectiveEmail, userAgent);
+  const record = registerPushSubscription(
+    subscription,
+    caller?.uid,
+    caller?.email || undefined,
+    typeof userAgent === 'string' ? userAgent.slice(0, 240) : undefined
+  );
   res.json({
     success: true,
     message: 'Abonnement aux notifications push enregistré avec succès.',
@@ -2440,8 +2484,8 @@ app.post('/api/push/subscribe', (req, res) => {
 
 // 3. Unsubscribe Web Push
 app.post('/api/push/unsubscribe', (req, res) => {
-  const { endpoint } = req.body;
-  if (!endpoint) {
+  const { endpoint } = req.body || {};
+  if (!endpoint || typeof endpoint !== 'string') {
     return res.status(400).json({ success: false, error: 'Endpoint manquant.' });
   }
   const removed = unregisterPushSubscription(endpoint);
@@ -3854,22 +3898,18 @@ app.post('/api/wallet/payments/webhook/:provider', async (req: any, res) => {
       const sigHeader = String(
         req.headers['x-ikeepay-signature'] || req.headers['x-signature'] || req.headers['x-hub-signature'] || ''
       ).trim();
-      if (creds.webhookSecret) {
-        if (!sigHeader || !req.rawBody) {
-          return res.status(401).json({ received: false, error: 'Signature webhook requise.' });
-        }
-        const expectedHex = crypto.createHmac('sha256', creds.webhookSecret).update(req.rawBody).digest('hex');
-        const cleanSig = sigHeader.replace(/^sha256=/i, '');
-        const a = Buffer.from(cleanSig, 'utf8');
-        const b = Buffer.from(expectedHex, 'utf8');
-        if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-          return res.status(401).json({ received: false, error: 'Signature webhook invalide.' });
-        }
-      } else if (!creds.secretKey) {
-        return res.status(401).json({ received: false, error: 'Clés passerelle non configurées.' });
+      if (!creds.webhookSecret || !sigHeader || !req.rawBody) {
+        return res.status(401).json({ received: false, error: 'Signature webhook requise.' });
+      }
+      const expectedHex = crypto.createHmac('sha256', creds.webhookSecret).update(req.rawBody).digest('hex');
+      const cleanSig = sigHeader.replace(/^sha256=/i, '');
+      const a = Buffer.from(cleanSig, 'utf8');
+      const b = Buffer.from(expectedHex, 'utf8');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return res.status(401).json({ received: false, error: 'Signature webhook invalide.' });
       }
       if (String(payload?.event || '').toLowerCase() === 'card.created' && payload?.data) {
-        updateCardFromWebhook(payload.data, Boolean(creds.webhookSecret));
+        updateCardFromWebhook(payload.data, true);
         return res.status(200).json({ received: true, cardUpdated: true });
       }
       return res.status(410).json({ received: false, error: 'Passerelle de dépôt retirée.' });
@@ -4068,13 +4108,19 @@ app.post('/api/virtual-cards/upload-id', writeRateLimiter, async (req, res) => {
   }
 });
 
-app.get('/api/virtual-cards/kyc/:fileName', (req, res) => {
-  const fileInfo = getUploadedKycImage(req.params.fileName);
+app.get('/api/virtual-cards/kyc/:fileName', async (req, res) => {
+  const fileName = String(req.params.fileName || '');
+  const hasValidSig = verifyKycImageSignature(fileName, req.query.exp, req.query.sig);
+  if (!hasValidSig && !(await isRequestAdminAsync(req))) {
+    return res.status(403).send('Accès refusé.');
+  }
+  const fileInfo = getUploadedKycImage(fileName);
   if (!fileInfo) {
     return res.status(404).send('Document introuvable.');
   }
   res.setHeader('Content-Type', fileInfo.mime);
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
   return res.send(fileInfo.buffer);
 });
 
@@ -4325,23 +4371,19 @@ app.post('/api/ikeecard/webhook', (req: any, res) => {
     const sigHeader = String(
       req.headers['x-ikeepay-signature'] || req.headers['x-signature'] || ''
     ).trim();
-    if (creds.webhookSecret) {
-      if (!sigHeader || !req.rawBody) {
-        return res.status(401).json({ received: false });
-      }
-      const expectedHex = crypto.createHmac('sha256', creds.webhookSecret).update(req.rawBody).digest('hex');
-      const cleanSig = sigHeader.replace(/^sha256=/i, '');
-      const a = Buffer.from(cleanSig, 'utf8');
-      const b = Buffer.from(expectedHex, 'utf8');
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        return res.status(401).json({ received: false });
-      }
-    } else if (!creds.secretKey) {
+    if (!creds.webhookSecret || !sigHeader || !req.rawBody) {
+      return res.status(401).json({ received: false });
+    }
+    const expectedHex = crypto.createHmac('sha256', creds.webhookSecret).update(req.rawBody).digest('hex');
+    const cleanSig = sigHeader.replace(/^sha256=/i, '');
+    const a = Buffer.from(cleanSig, 'utf8');
+    const b = Buffer.from(expectedHex, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       return res.status(401).json({ received: false });
     }
 
     if (req.body?.event === 'card.created' && req.body?.data) {
-      updateCardFromWebhook(req.body.data, Boolean(creds.webhookSecret));
+      updateCardFromWebhook(req.body.data, true);
     }
     return res.status(200).json({ received: true });
   } catch {
@@ -4685,24 +4727,29 @@ app.post('/api/admin/amarboost/settings', async (req, res) => {
       { encoding: 'utf8', mode: 0o600 }
     );
 
+    const safeEnvKey = cleanKey.replace(/[\r\n]/g, '');
+    const safeEnvUrl = cleanUrl.replace(/[\r\n]/g, '');
+    if (safeEnvKey !== cleanKey || /\s/.test(safeEnvKey)) {
+      return res.status(400).json({ success: false, error: 'Caractères non autorisés dans la clé API.' });
+    }
     const envPath = path.resolve(process.cwd(), '.env');
     let envContent = '';
     if (fs.existsSync(envPath)) {
       envContent = fs.readFileSync(envPath, 'utf8');
-      if (envContent.includes('AMARBOOST_API_KEY=')) {
-        envContent = envContent.replace(/AMARBOOST_API_KEY=.*/g, `AMARBOOST_API_KEY=${cleanKey}`);
+      if (/^AMARBOOST_API_KEY=/m.test(envContent)) {
+        envContent = envContent.replace(/^AMARBOOST_API_KEY=.*/gm, () => `AMARBOOST_API_KEY=${safeEnvKey}`);
       } else {
-        envContent += `\nAMARBOOST_API_KEY=${cleanKey}`;
+        envContent += `\nAMARBOOST_API_KEY=${safeEnvKey}`;
       }
-      if (envContent.includes('AMARBOOST_API_URL=')) {
-        envContent = envContent.replace(/AMARBOOST_API_URL=.*/g, `AMARBOOST_API_URL=${cleanUrl}`);
+      if (/^AMARBOOST_API_URL=/m.test(envContent)) {
+        envContent = envContent.replace(/^AMARBOOST_API_URL=.*/gm, () => `AMARBOOST_API_URL=${safeEnvUrl}`);
       } else {
-        envContent += `\nAMARBOOST_API_URL=${cleanUrl}`;
+        envContent += `\nAMARBOOST_API_URL=${safeEnvUrl}`;
       }
     } else {
-      envContent = `AMARBOOST_API_KEY=${cleanKey}\nAMARBOOST_API_URL=${cleanUrl}\n`;
+      envContent = `AMARBOOST_API_KEY=${safeEnvKey}\nAMARBOOST_API_URL=${safeEnvUrl}\n`;
     }
-    fs.writeFileSync(envPath, envContent, 'utf8');
+    fs.writeFileSync(envPath, envContent, { encoding: 'utf8', mode: 0o600 });
   } catch (err) {
     console.warn('Could not persist AmarBoost config:', err);
   }
@@ -7850,8 +7897,12 @@ const serverPromoCodes: ServerPromoCode[] = [
   }
 ];
 
-// Get all promo codes
-app.get('/api/promo-codes', (_req, res) => {
+// Get all promo codes (full catalog strictly for admins)
+app.get('/api/promo-codes', async (req, res) => {
+  const isAdmin = await isRequestAdminAsync(req);
+  if (!isAdmin) {
+    return res.json({ success: true, promoCodes: [] });
+  }
   res.json({ success: true, promoCodes: serverPromoCodes });
 });
 
@@ -7887,9 +7938,6 @@ app.post('/api/promo-codes/validate', (req, res) => {
       error: `Montant minimum requis de ${promo.minAmountFCFA} FCFA pour activer ce code promo.`,
     });
   }
-
-  // Increment usage count safely
-  promo.usedCount += 1;
 
   res.json({
     valid: true,
@@ -8386,19 +8434,72 @@ app.post('/api/email/send-deposit-confirmation', writeRateLimiter, async (req, r
       return res.status(400).json({ success: false, error: 'Email du destinataire et montant requis.' });
     }
 
+    const isAdmin = caller.role === 'admin' || caller.role === 'sub_admin';
+    const cleanToEmail = String(toEmail || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanToEmail)) {
+      return res.status(400).json({ success: false, error: 'Adresse email invalide.' });
+    }
+
+    let authoritativeAmountUSD = parseFloat(amountUSD);
+    let authoritativeAmountLocal = amountLocal ? parseFloat(amountLocal) : undefined;
+    let authoritativeStatus: 'Completed' | 'Pending' = status === 'Pending' ? 'Pending' : 'Completed';
+    let authoritativeBalanceUSD = newBalanceUSD !== undefined ? parseFloat(newBalanceUSD) : getServerUserBalance(caller.uid);
+    let authoritativeTxId = String(transactionId || '').trim();
+    let authoritativeInvoice = String(invoiceNumber || '').trim();
+    let authoritativeMethod = String(paymentMethod || 'thiboostPay').trim();
+
+    if (!isAdmin) {
+      if (!caller.email || cleanToEmail !== caller.email.toLowerCase()) {
+        return res.status(403).json({
+          success: false,
+          error: 'Vous ne pouvez envoyer un reçu qu’à votre propre adresse email vérifiée.',
+        });
+      }
+      const aliases = buildUserIdAliases(caller.uid, caller);
+      const matchedTx = walletTransactions.find(
+        (t) =>
+          t.userId &&
+          aliases.includes(t.userId) &&
+          (t.id === authoritativeTxId || (t.invoiceNumber && t.invoiceNumber === authoritativeInvoice))
+      );
+      const matchedPending = authoritativeTxId ? pendingDeposits.get(authoritativeTxId) : undefined;
+      if (matchedTx && matchedTx.amountUSD > 0) {
+        authoritativeAmountUSD = matchedTx.amountUSD;
+        authoritativeAmountLocal = matchedTx.amountLocal || matchedTx.amountFCFA;
+        authoritativeStatus = matchedTx.status === 'Pending' ? 'Pending' : 'Completed';
+        authoritativeBalanceUSD = getServerUserBalance(caller.uid);
+        authoritativeTxId = matchedTx.id;
+        authoritativeInvoice = matchedTx.invoiceNumber || authoritativeTxId;
+        authoritativeMethod = matchedTx.method || authoritativeMethod;
+      } else if (matchedPending && matchedPending.userId && aliases.includes(matchedPending.userId)) {
+        authoritativeAmountUSD = matchedPending.amountUSD;
+        authoritativeAmountLocal = matchedPending.amountLocal;
+        authoritativeStatus = matchedPending.credited ? 'Completed' : 'Pending';
+        authoritativeBalanceUSD = getServerUserBalance(caller.uid);
+        authoritativeTxId = matchedPending.depositId;
+        authoritativeInvoice = matchedPending.depositId;
+        authoritativeMethod = matchedPending.methodName || authoritativeMethod;
+      } else {
+        return res.status(403).json({
+          success: false,
+          error: 'Transaction introuvable pour ce compte.',
+        });
+      }
+    }
+
     const emailResult = await sendDepositConfirmationEmail({
-      toEmail: toEmail.trim(),
-      recipientName: recipientName || 'Client ThiBoost',
-      amountUSD: parseFloat(amountUSD),
-      amountLocal: amountLocal ? parseFloat(amountLocal) : undefined,
-      currency: currency || 'XAF',
-      paymentMethod: paymentMethod || 'thiboostPay',
-      transactionId: transactionId || `TXN-${Date.now().toString(36).toUpperCase()}`,
-      invoiceNumber: invoiceNumber || `INV-${Date.now().toString(36).toUpperCase()}`,
-      newBalanceUSD: newBalanceUSD !== undefined ? parseFloat(newBalanceUSD) : walletBalanceUSD,
-      promoCode,
-      bonusAmountUSD: bonusAmountUSD ? parseFloat(bonusAmountUSD) : undefined,
-      status: status || 'Completed',
+      toEmail: cleanToEmail,
+      recipientName: String(recipientName || caller.displayName || 'Client ThiBoost').slice(0, 120),
+      amountUSD: authoritativeAmountUSD,
+      amountLocal: authoritativeAmountLocal,
+      currency: String(currency || 'XAF').slice(0, 12),
+      paymentMethod: authoritativeMethod.slice(0, 80),
+      transactionId: (authoritativeTxId || `TXN-${Date.now().toString(36).toUpperCase()}`).slice(0, 80),
+      invoiceNumber: (authoritativeInvoice || `INV-${Date.now().toString(36).toUpperCase()}`).slice(0, 80),
+      newBalanceUSD: authoritativeBalanceUSD,
+      promoCode: isAdmin && typeof promoCode === 'string' ? promoCode.slice(0, 40) : undefined,
+      bonusAmountUSD: isAdmin && bonusAmountUSD ? parseFloat(bonusAmountUSD) : undefined,
+      status: authoritativeStatus,
       date: new Date().toISOString(),
       googleAccessToken: (req.headers['x-google-access-token'] as string) || googleAccessToken,
     });
@@ -8406,7 +8507,7 @@ app.post('/api/email/send-deposit-confirmation', writeRateLimiter, async (req, r
     res.json({
       success: emailResult.success,
       message: emailResult.success
-        ? `E-mail de confirmation transmis avec succès à ${toEmail} via ${emailResult.mode} !`
+        ? `E-mail de confirmation transmis avec succès à ${cleanToEmail} via ${emailResult.mode} !`
         : `Notification préparée : ${emailResult.error || 'Statut simulé'}`,
       result: emailResult,
     });
@@ -10367,6 +10468,12 @@ app.post('/api/admin/telecom/settings', async (req, res) => {
   const { apiUrl, apiKey, markupMultiplier } = req.body || {};
   const nextPayload: any = {};
   if (typeof apiUrl === 'string' && apiUrl.trim()) {
+    if (!isAllowedEnumoApiUrl(apiUrl.trim())) {
+      return res.status(400).json({
+        success: false,
+        error: 'URL API Enumo invalide. Utilisez une URL HTTPS publique valide.',
+      });
+    }
     nextPayload.apiUrl = apiUrl.trim();
   }
   if (typeof apiKey === 'string' && apiKey.trim() && !apiKey.includes('••••')) {
@@ -10443,25 +10550,33 @@ function resolvePublicBaseUrl(req: express.Request): string {
     typeof hostHeader === 'string' && hostHeader.length > 0
       ? hostHeader.split(',')[0].trim()
       : req.get('host') || '';
-  const cleanHost = rawHost.split(':')[0].trim().toLowerCase();
+  const isSafeHostFormat = /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(rawHost);
+  const cleanHost = isSafeHostFormat ? rawHost.split(':')[0].trim().toLowerCase() : '';
 
   if (cleanHost === 'thiboost.online' || cleanHost === 'www.thiboost.online') {
     return 'https://thiboost.online';
   }
-  if (!isRetiredOrDevHost(cleanHost)) {
+  const isTrustedDynamicHost =
+    cleanHost === 'comthiboost.ai.studio' ||
+    cleanHost.endsWith('.run.app') ||
+    cleanHost.endsWith('.web.app') ||
+    cleanHost.endsWith('.firebaseapp.com');
+  if (isSafeHostFormat && isTrustedDynamicHost && !isRetiredOrDevHost(cleanHost)) {
     const protoHeader = req.headers['x-forwarded-proto'];
-    const proto =
+    const rawProto =
       typeof protoHeader === 'string' && protoHeader.length > 0
-        ? protoHeader.split(',')[0].trim()
-        : req.protocol || 'https';
+        ? protoHeader.split(',')[0].trim().toLowerCase()
+        : (req.protocol || 'https').toLowerCase();
+    const proto = rawProto === 'http' ? 'http' : 'https';
     return `${proto}://${rawHost}`;
   }
   const configured = (process.env.APP_URL || process.env.SHARED_APP_URL || '').trim().replace(/\/+$/, '');
   if (configured && !configured.includes('MY_APP_URL')) {
     try {
-      const configuredHost = new URL(configured).hostname.toLowerCase();
-      if (!isRetiredOrDevHost(configuredHost)) {
-        return configured;
+      const parsedCfg = new URL(configured);
+      const configuredHost = parsedCfg.hostname.toLowerCase();
+      if ((parsedCfg.protocol === 'https:' || parsedCfg.protocol === 'http:') && !isRetiredOrDevHost(configuredHost)) {
+        return parsedCfg.origin;
       }
     } catch {
       // ignore invalid configured URL

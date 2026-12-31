@@ -3,21 +3,46 @@ import fs from 'fs';
 import path from 'path';
 import { SMMOrder } from '../src/types';
 
-// Default generated VAPID keys for instantaneous zero-configuration operation
-const DEFAULT_VAPID_PUBLIC_KEY =
-  process.env.VAPID_PUBLIC_KEY ||
-  'BPM3jCp_-koTUcfJNJ9v9ABsWN07WiyUdVkOD1c2zSOR27vhVVVbNbHK23fcyMgYPoTp-vJ1-_m17U94yt6vfLg';
-const DEFAULT_VAPID_PRIVATE_KEY =
-  process.env.VAPID_PRIVATE_KEY || 'ULgteIqUgsHGbP61gMzTKx7WtrYV3oiTYlP7VE29xFg';
+const VAPID_KEYS_FILE = path.resolve(process.cwd(), 'server', '.vapid_keys.json');
+
+function loadOrCreateVapidKeys(): { publicKey: string; privateKey: string } {
+  const envPublic = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPrivate = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  if (envPublic && envPrivate) {
+    return { publicKey: envPublic, privateKey: envPrivate };
+  }
+  try {
+    if (fs.existsSync(VAPID_KEYS_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(VAPID_KEYS_FILE, 'utf-8'));
+      if (saved?.publicKey && saved?.privateKey) {
+        return { publicKey: String(saved.publicKey), privateKey: String(saved.privateKey) };
+      }
+    }
+    const generated = webpush.generateVAPIDKeys();
+    fs.mkdirSync(path.dirname(VAPID_KEYS_FILE), { recursive: true });
+    fs.writeFileSync(VAPID_KEYS_FILE, JSON.stringify(generated, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    return generated;
+  } catch {
+    return webpush.generateVAPIDKeys();
+  }
+}
+
+const activeVapidKeys = loadOrCreateVapidKeys();
+const DEFAULT_VAPID_PUBLIC_KEY = activeVapidKeys.publicKey;
+const DEFAULT_VAPID_PRIVATE_KEY = activeVapidKeys.privateKey;
 const DEFAULT_VAPID_SUBJECT =
-  process.env.VAPID_SUBJECT || 'mailto:paulgoliath79@gmail.com';
+  (process.env.VAPID_SUBJECT || '').trim() || 'mailto:support@thiboost.online';
 
 // Configure web-push with VAPID credentials
-webpush.setVapidDetails(
-  DEFAULT_VAPID_SUBJECT,
-  DEFAULT_VAPID_PUBLIC_KEY,
-  DEFAULT_VAPID_PRIVATE_KEY
-);
+try {
+  webpush.setVapidDetails(
+    DEFAULT_VAPID_SUBJECT,
+    DEFAULT_VAPID_PUBLIC_KEY,
+    DEFAULT_VAPID_PRIVATE_KEY
+  );
+} catch (err) {
+  console.warn('[Web Push] Invalid VAPID configuration; push notifications disabled until configured:', err);
+}
 
 export interface StoredSubscription {
   id: string;
@@ -29,8 +54,8 @@ export interface StoredSubscription {
   lastNotifiedAt?: string;
 }
 
-// In-memory subscription store with optional JSON file backup
-const SUBSCRIPTIONS_FILE = path.resolve(process.cwd(), 'data_push_subscriptions.json');
+// In-memory subscription store with gitignored JSON file backup
+const SUBSCRIPTIONS_FILE = path.resolve(process.cwd(), 'server', 'web_push_subscriptions.json');
 let subscriptions: StoredSubscription[] = [];
 
 // Load subscriptions from file on startup

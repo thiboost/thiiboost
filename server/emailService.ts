@@ -116,7 +116,7 @@ function getMailTransporter(): nodemailer.Transporter | null {
           pass,
         },
         tls: {
-          rejectUnauthorized: false,
+          rejectUnauthorized: true,
         },
       });
     } catch (err) {
@@ -128,19 +128,46 @@ function getMailTransporter(): nodemailer.Transporter | null {
   return transporter;
 }
 
+function escapeEmailHtml(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function stripHeaderCrLf(value: string): string {
+  return String(value || '').replace(/[\r\n]+/g, ' ').trim();
+}
+
 /**
  * Generate a luxury, responsive HTML receipt email for deposit confirmation
  */
 export function generateDepositConfirmationEmailHtml(data: DepositEmailData): string {
-  const name = data.recipientName || 'Cher Client';
-  const dateFormatted = data.date ? new Date(data.date).toLocaleString('fr-FR', {
-    dateStyle: 'full',
-    timeStyle: 'short',
-  }) : new Date().toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' });
+  const name = escapeEmailHtml(data.recipientName || 'Cher Client');
+  const dateFormatted = escapeEmailHtml(
+    data.date
+      ? new Date(data.date).toLocaleString('fr-FR', {
+          dateStyle: 'full',
+          timeStyle: 'short',
+        })
+      : new Date().toLocaleString('fr-FR', { dateStyle: 'full', timeStyle: 'short' })
+  );
 
   const isPending = data.status === 'Pending';
-  const amountFCFA = data.amountLocal ? `${data.amountLocal.toLocaleString('fr-FR')} ${data.currency || 'FCFA'}` : `${Math.round(data.amountUSD * 600).toLocaleString('fr-FR')} FCFA`;
-  const appUrl = process.env.APP_URL || 'https://thiboost.online';
+  const safeCurrency = escapeEmailHtml(data.currency || 'FCFA');
+  const amountFCFA = data.amountLocal
+    ? `${Number(data.amountLocal).toLocaleString('fr-FR')} ${safeCurrency}`
+    : `${Math.round(Number(data.amountUSD || 0) * 600).toLocaleString('fr-FR')} FCFA`;
+  const rawAppUrl = (process.env.APP_URL || 'https://thiboost.online').trim();
+  const appUrl = /^https?:\/\//i.test(rawAppUrl) && !rawAppUrl.includes('MY_APP_URL')
+    ? escapeEmailHtml(rawAppUrl)
+    : 'https://thiboost.online';
+  const safeTxId = escapeEmailHtml(data.transactionId);
+  const safeInvoice = escapeEmailHtml(data.invoiceNumber);
+  const safeMethod = escapeEmailHtml(data.paymentMethod);
+  const safePromo = escapeEmailHtml(data.promoCode || 'Code Promo');
 
   return `
 <!DOCTYPE html>
@@ -351,15 +378,15 @@ export function generateDepositConfirmationEmailHtml(data: DepositEmailData): st
         <table class="details-table">
           <tr>
             <td class="label">Numéro de Transaction</td>
-            <td class="val" style="font-family: monospace;">${data.transactionId}</td>
+            <td class="val" style="font-family: monospace;">${safeTxId}</td>
           </tr>
           <tr>
             <td class="label">Référence Facture</td>
-            <td class="val" style="font-family: monospace;">${data.invoiceNumber}</td>
+            <td class="val" style="font-family: monospace;">${safeInvoice}</td>
           </tr>
           <tr>
             <td class="label">Méthode de Paiement</td>
-            <td class="val">${data.paymentMethod}</td>
+            <td class="val">${safeMethod}</td>
           </tr>
           <tr>
             <td class="label">Statut</td>
@@ -374,7 +401,7 @@ export function generateDepositConfirmationEmailHtml(data: DepositEmailData): st
           ${data.bonusAmountUSD && data.bonusAmountUSD > 0 ? `
           <tr>
             <td class="label">Bonus Promo Appliqué</td>
-            <td class="val" style="color: #34D399;">+$${data.bonusAmountUSD.toFixed(2)} USD (${data.promoCode || 'Code Promo'})</td>
+            <td class="val" style="color: #34D399;">+$${data.bonusAmountUSD.toFixed(2)} USD (${safePromo})</td>
           </tr>
           ` : ''}
           ${data.newBalanceUSD !== undefined ? `
@@ -429,11 +456,14 @@ export function generateDepositConfirmationEmailHtml(data: DepositEmailData): st
  */
 function buildRfc2822Base64(to: string, from: string, subject: string, html: string, text: string): string {
   const boundary = `__ThiBoost_Mime_${Date.now()}__`;
-  const subjectEncoded = `=?utf-8?B?${Buffer.from(subject, 'utf-8').toString('base64')}?=`;
+  const cleanTo = stripHeaderCrLf(to);
+  const cleanFrom = stripHeaderCrLf(from);
+  const cleanSubject = stripHeaderCrLf(subject);
+  const subjectEncoded = `=?utf-8?B?${Buffer.from(cleanSubject, 'utf-8').toString('base64')}?=`;
 
   const headers = [
-    `From: ${from}`,
-    `To: ${to}`,
+    `From: ${cleanFrom}`,
+    `To: ${cleanTo}`,
     `Subject: ${subjectEncoded}`,
     'MIME-Version: 1.0',
     `Content-Type: multipart/alternative; boundary="${boundary}"`,

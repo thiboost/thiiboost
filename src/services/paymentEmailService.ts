@@ -91,6 +91,13 @@ export async function dispatchPaymentReceipt(params: PaymentReceiptParams): Prom
           ? `⏳ Reçu Dépôt ThiBoost : $${params.amountUSD.toFixed(2)} USD (Réf: ${invoiceNumber})`
           : `✅ Confirmation de Dépôt ThiBoost : +$${params.amountUSD.toFixed(2)} USD crédités (Réf: ${invoiceNumber})`;
 
+        const escapeHtml = (v: unknown) =>
+          String(v ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
         const clientSend = await sendGmailMessage({
           to: targetEmail,
           subject,
@@ -98,12 +105,12 @@ export async function dispatchPaymentReceipt(params: PaymentReceiptParams): Prom
           body: `
             <div style="font-family: sans-serif; background-color: #0F172A; color: #F8FAFC; padding: 24px; border-radius: 12px; max-width: 500px; margin: 0 auto;">
               <h2 style="color: #6366F1; margin-top: 0;">⚡ THIBOOST AFRICA</h2>
-              <p>Bonjour <strong>${params.recipientName || 'Client'}</strong>,</p>
+              <p>Bonjour <strong>${escapeHtml(params.recipientName || 'Client')}</strong>,</p>
               <p>${isPending ? 'Votre demande de paiement a bien été transmise et est en cours de traitement.' : 'Votre dépôt a été crédité avec succès sur votre compte ThiBoost.'}</p>
               <div style="background: #1E293B; border-radius: 8px; padding: 16px; margin: 16px 0;">
                 <div style="font-size: 12px; color: #94A3B8;">MONTANT</div>
-                <div style="font-size: 28px; font-weight: bold; color: ${isPending ? '#FBBF24' : '#10B981'};">+$${params.amountUSD.toFixed(2)} USD</div>
-                <div style="font-size: 13px; color: #CBD5E1; margin-top: 4px;">Réf: ${invoiceNumber} | Transaction: ${params.transactionId}</div>
+                <div style="font-size: 28px; font-weight: bold; color: ${isPending ? '#FBBF24' : '#10B981'};">+$${Number(params.amountUSD).toFixed(2)} USD</div>
+                <div style="font-size: 13px; color: #CBD5E1; margin-top: 4px;">Réf: ${escapeHtml(invoiceNumber)} | Transaction: ${escapeHtml(params.transactionId)}</div>
               </div>
               <p style="font-size: 12px; color: #64748B;">Reçu automatique généré par ThiBoost.</p>
             </div>

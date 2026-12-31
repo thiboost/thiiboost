@@ -14,9 +14,39 @@ export interface EnumoConfig {
   markupMultiplier: number;
 }
 
+export function isAllowedEnumoApiUrl(rawUrl?: string): boolean {
+  const clean = (rawUrl || '').trim();
+  if (!clean) return false;
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'https:') return false;
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '0.0.0.0' ||
+      h === '::1' ||
+      h.endsWith('.local') ||
+      h.endsWith('.internal') ||
+      h.startsWith('10.') ||
+      h.startsWith('192.168.') ||
+      h.startsWith('169.254.') ||
+      h.startsWith('fc') ||
+      h.startsWith('fd') ||
+      h.startsWith('fe80') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return false;
+    }
+    return h.includes('.');
+  } catch {
+    return false;
+  }
+}
+
 export function normalizeEnumoApiUrl(rawUrl?: string): string {
   const clean = (rawUrl || '').trim().replace(/\/+$/, '');
-  if (!clean) return DEFAULT_ENUMO_API_URL;
+  if (!clean || !isAllowedEnumoApiUrl(clean)) return DEFAULT_ENUMO_API_URL;
   return clean;
 }
 
@@ -64,7 +94,8 @@ export function saveEnumoConfig(next: Partial<EnumoConfig>): EnumoConfig {
         ? Math.min(10, Math.max(1.2, Number(next.markupMultiplier)))
         : current.markupMultiplier,
   };
-  fs.writeFileSync(TELECOM_CONFIG_PATH, JSON.stringify(updated, null, 2), 'utf8');
+  fs.mkdirSync(path.dirname(TELECOM_CONFIG_PATH), { recursive: true });
+  fs.writeFileSync(TELECOM_CONFIG_PATH, JSON.stringify(updated, null, 2), { encoding: 'utf8', mode: 0o600 });
   // Clear cached catalog when config changes
   appsCache = null;
   countriesCache = null;

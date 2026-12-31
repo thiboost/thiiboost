@@ -232,18 +232,7 @@ export async function claimDeviceSyncSession(rawCode: string): Promise<UserAccou
     console.warn('[Sync] Server claim notice:', srvErr);
   }
 
-  // 2. Fallback: Try resolving via Server GET or Firestore /sync_sessions
-  if (!resolvedAccount) {
-    try {
-      const res = await authFetch(`/api/auth/sync-code/${encodeURIComponent(cleanPin)}`);
-      if (res.ok) {
-        const srvData = await res.json();
-        if (srvData.success && srvData.account) {
-          resolvedAccount = srvData.account;
-        }
-      }
-    } catch {}
-  }
+  // 2. Fallback: Try resolving via Firestore /sync_sessions (only if full account with uid exists)
 
   if (!resolvedAccount) {
     try {

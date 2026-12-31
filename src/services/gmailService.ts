@@ -385,9 +385,9 @@ export const toggleMessageStar = async (id: string, currentlyStarred: boolean): 
 // ==========================================
 
 function decodeHtmlEntities(str: string): string {
-  const txt = document.createElement('textarea');
-  txt.innerHTML = str;
-  return txt.value;
+  if (!str) return '';
+  const doc = new DOMParser().parseFromString(str, 'text/html');
+  return doc.documentElement.textContent || '';
 }
 
 function base64UrlEncode(str: string): string {

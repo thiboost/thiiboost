@@ -54,8 +54,8 @@ const databaseId = config.firestoreDatabaseId && config.firestoreDatabaseId !== 
 
 function createFirestoreInstance() {
   const settings = {
-    experimentalAutoDetectLongPolling: true,
-    experimentalLongPollingOptions: { timeoutSeconds: 30 },
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 20 },
     ignoreUndefinedProperties: true,
   };
   try {
@@ -78,9 +78,16 @@ export async function testConnection(): Promise<boolean> {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
   } catch (error) {
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+    // A permission-denied reply confirms the Firestore backend is reachable.
+    if (code === 'permission-denied') {
+      return true;
+    }
     const msg = error instanceof Error ? error.message : String(error);
-    if (msg.includes('the client is offline') || msg.includes('unavailable')) {
-      console.warn('Firestore connection temporarily offline — retrying automatically when reachable.');
+    if (code === 'unavailable' || msg.includes('the client is offline') || msg.includes('unavailable')) {
+      console.warn('Firestore connection temporarily unavailable — retrying automatically when online.');
     }
     return false;
   }
@@ -89,6 +96,9 @@ if (typeof window !== 'undefined') {
   window.setTimeout(() => {
     void testConnection();
   }, 2500);
+  window.addEventListener('online', () => {
+    void testConnection();
+  });
 }
 
 export enum OperationType {

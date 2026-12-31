@@ -136,6 +136,35 @@ function validatePublicHttpUrl(rawUrl: string): boolean {
   }
 }
 
+const KYC_SIGNING_SECRET =
+  (process.env.KYC_SIGNING_SECRET || process.env.AUTH_SESSION_SECRET || '').trim() ||
+  crypto.randomBytes(32).toString('hex');
+
+export function signKycImageAccess(fileName: string, ttlSeconds = 3600): { exp: number; sig: string } {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const sig = crypto
+    .createHmac('sha256', KYC_SIGNING_SECRET)
+    .update(`${fileName}:${exp}`)
+    .digest('hex');
+  return { exp, sig };
+}
+
+export function verifyKycImageSignature(fileName: string, expRaw?: unknown, sigRaw?: unknown): boolean {
+  if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/i.test(fileName)) return false;
+  const exp = Number(expRaw);
+  const sig = String(sigRaw || '').trim();
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000) || !sig) {
+    return false;
+  }
+  const expected = crypto
+    .createHmac('sha256', KYC_SIGNING_SECRET)
+    .update(`${fileName}:${exp}`)
+    .digest('hex');
+  const a = Buffer.from(sig, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export function saveUploadedKycImage(dataUrl: string, publicBaseUrl: string): { fileName: string; url: string } {
   const match = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i.exec(String(dataUrl || '').trim());
   if (!match) {
@@ -149,17 +178,23 @@ export function saveUploadedKycImage(dataUrl: string, publicBaseUrl: string): { 
   const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
   const fileName = `${crypto.randomBytes(16).toString('hex')}.${ext}`;
   fs.mkdirSync(KYC_UPLOADS_DIR, { recursive: true });
-  fs.writeFileSync(path.join(KYC_UPLOADS_DIR, fileName), buffer);
+  const targetPath = path.resolve(KYC_UPLOADS_DIR, fileName);
+  if (!targetPath.startsWith(KYC_UPLOADS_DIR + path.sep)) {
+    throw new Error('Chemin de fichier KYC invalide.');
+  }
+  fs.writeFileSync(targetPath, buffer, { mode: 0o600 });
+  const { exp, sig } = signKycImageAccess(fileName, 3600);
   const cleanBase = publicBaseUrl.replace(/\/+$/, '');
   return {
     fileName,
-    url: `${cleanBase}/api/virtual-cards/kyc/${fileName}`,
+    url: `${cleanBase}/api/virtual-cards/kyc/${fileName}?exp=${exp}&sig=${sig}`,
   };
 }
 
 export function getUploadedKycImage(fileName: string): { buffer: Buffer; mime: string } | null {
   if (!/^[a-f0-9]{32}\.(jpg|png|webp)$/i.test(fileName)) return null;
-  const fullPath = path.join(KYC_UPLOADS_DIR, path.basename(fileName));
+  const fullPath = path.resolve(KYC_UPLOADS_DIR, path.basename(fileName));
+  if (!fullPath.startsWith(KYC_UPLOADS_DIR + path.sep)) return null;
   if (!fs.existsSync(fullPath)) return null;
   const ext = path.extname(fileName).toLowerCase();
   const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
