@@ -55,7 +55,7 @@ const databaseId = config.firestoreDatabaseId && config.firestoreDatabaseId !== 
 function createFirestoreInstance() {
   const settings = {
     experimentalForceLongPolling: true,
-    experimentalLongPollingOptions: { timeoutSeconds: 20 },
+    experimentalLongPollingOptions: { timeoutSeconds: 8 },
     ignoreUndefinedProperties: true,
   };
   try {

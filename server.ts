@@ -457,6 +457,9 @@ export class AmarBoostApi {
    * Uses application/x-www-form-urlencoded POST, User-Agent, timeout & automatic retry on transient HTML/5xx responses
    */
   public async connect(post: Record<string, any>): Promise<any> {
+    if (post && 'key' in post && !String(post.key || '').trim()) {
+      return { error: 'Clé API AmarBoost non configurée' };
+    }
     const params = new URLSearchParams();
     if (post && typeof post === 'object') {
       for (const [name, value] of Object.entries(post)) {
@@ -757,13 +760,14 @@ async function syncAmarBoostCatalog(): Promise<{ count: number; success: boolean
     let mappedServices: SMMService[] = [];
     let usedOfficialApiV2 = false;
 
-    // 1. Try official API v2 first via AmarBoostApi client (action: 'services')
-    try {
-      const liveData = await amarboostClient.services();
+    // 1. Try official API v2 first via AmarBoostApi client (action: 'services') when key is configured
+    if (currentAmarBoostKey) {
+      try {
+        const liveData = await amarboostClient.services();
 
-      if (Array.isArray(liveData) && liveData.length > 0) {
-        usedOfficialApiV2 = true;
-        mappedServices = liveData.map((item: any) => {
+        if (Array.isArray(liveData) && liveData.length > 0) {
+          usedOfficialApiV2 = true;
+          mappedServices = liveData.map((item: any) => {
           const platform = detectPlatform(item.category || '', item.name || '');
           const rawRateUSD = parseFloat(item.rate) || 0.1;
           const baseRateUSD = rawRateUSD * 5.0;
@@ -797,10 +801,11 @@ async function syncAmarBoostCatalog(): Promise<{ count: number; success: boolean
             serviceType: String(item.type || 'Default'),
             dripfeed: Boolean(item.dripfeed),
           };
-        });
+          });
+        }
+      } catch (apiErr: any) {
+        console.log('[AmarBoost API v2] Catalog fallback notice:', apiErr.message);
       }
-    } catch (apiErr: any) {
-      console.log('[AmarBoost API v2] Catalog fallback notice:', apiErr.message);
     }
 
     // 2. If API v2 did not return services, scrape directly from public portal amarboost.com/services
@@ -4694,6 +4699,10 @@ app.post('/api/admin/amarboost/settings', async (req, res) => {
   if (!cleanKey || cleanKey.length < 5) {
     return res.status(400).json({ success: false, error: 'Clé API AmarBoost invalide.' });
   }
+  const safeEnvKey = cleanKey.replace(/[\r\n]/g, '');
+  if (safeEnvKey !== cleanKey || /\s/.test(safeEnvKey)) {
+    return res.status(400).json({ success: false, error: 'Caractères non autorisés dans la clé API.' });
+  }
 
   if (typeof apiUrl === 'string' && apiUrl.trim() && !isValidHttpApiUrl(apiUrl)) {
     return res.status(400).json({
@@ -4702,6 +4711,7 @@ app.post('/api/admin/amarboost/settings', async (req, res) => {
     });
   }
   const cleanUrl = normalizeAmarBoostUrl(apiUrl || currentAmarBoostUrl);
+  const safeEnvUrl = cleanUrl.replace(/[\r\n]/g, '');
 
   currentAmarBoostKey = cleanKey;
   currentAmarBoostUrl = cleanUrl;
@@ -4727,11 +4737,6 @@ app.post('/api/admin/amarboost/settings', async (req, res) => {
       { encoding: 'utf8', mode: 0o600 }
     );
 
-    const safeEnvKey = cleanKey.replace(/[\r\n]/g, '');
-    const safeEnvUrl = cleanUrl.replace(/[\r\n]/g, '');
-    if (safeEnvKey !== cleanKey || /\s/.test(safeEnvKey)) {
-      return res.status(400).json({ success: false, error: 'Caractères non autorisés dans la clé API.' });
-    }
     const envPath = path.resolve(process.cwd(), '.env');
     let envContent = '';
     if (fs.existsSync(envPath)) {
@@ -10818,6 +10823,15 @@ app.get('/.well-known/ai-plugin.json', (req, res) => {
     legal_info_url: `${baseUrl}/?tab=support`,
     llms_txt_url: `${baseUrl}/llms.txt`,
     llms_full_txt_url: `${baseUrl}/llms-full.txt`,
+  });
+});
+
+// Ensure unknown /api/* endpoints always return JSON 404 instead of SPA HTML
+app.all('/api/*', (req, res) => {
+  return res.status(404).json({
+    success: false,
+    error: 'Route API introuvable.',
+    path: req.path,
   });
 });
 
