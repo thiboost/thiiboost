@@ -386,15 +386,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     fetchPromoCodes();
     try {
-      const unsub = onSnapshot(collection(db, 'promo_codes'), (snap) => {
-        if (!snap.empty) {
-          const list: PromoCode[] = snap.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as any),
-          }));
-          setPromoCodes(list);
+      const unsub = onSnapshot(
+        collection(db, 'promo_codes'),
+        (snap) => {
+          if (!snap.empty) {
+            const list: PromoCode[] = snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as any),
+            }));
+            setPromoCodes(list);
+          }
+        },
+        (err) => {
+          console.warn('Firestore promo_codes listener notice:', err?.code || err?.message);
         }
-      });
+      );
       return () => unsub();
     } catch {
       // ignore

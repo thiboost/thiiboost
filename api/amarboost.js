@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import { FieldValue } from 'firebase-admin/firestore';
 import {
   getAdminServices,
   verifyBearerUser,
@@ -103,7 +102,7 @@ async function getAuthoritativeCatalog(apiUrl, apiKey) {
   return result.data;
 }
 
-async function refundOrderAtomically(db, { orderId, userId, chargeUSD, providerError }) {
+async function refundOrderAtomically(db, FieldValue, { orderId, userId, chargeUSD, providerError }) {
   const refundTxId = `ref_${crypto.randomUUID()}`;
   const orderRef = db.collection('orders').doc(orderId);
   const userRef = db.collection('users').doc(userId);
@@ -208,7 +207,7 @@ export default async function handler(req, res) {
 
     // All non-catalog actions require a verified Google/Firebase user
     const user = await verifyBearerUser(req);
-    const adminServices = getAdminServices();
+    const adminServices = await getAdminServices();
 
     // Admin-only actions
     if (action === 'balance' || action === 'cancel') {
@@ -306,6 +305,7 @@ export default async function handler(req, res) {
       }
 
       const db = adminServices.db;
+      const FieldValue = adminServices.FieldValue;
       const orderId = `ord_${crypto.randomUUID()}`;
       const debitTxId = `tx_${crypto.randomUUID()}`;
       const userRef = db.collection('users').doc(user.uid);
@@ -377,7 +377,7 @@ export default async function handler(req, res) {
           interval: body.interval,
         });
       } catch (networkErr) {
-        const refundResult = await refundOrderAtomically(db, {
+        const refundResult = await refundOrderAtomically(db, FieldValue, {
           orderId,
           userId: user.uid,
           chargeUSD,
@@ -404,7 +404,7 @@ export default async function handler(req, res) {
       if (!accepted) {
         const providerError =
           providerRes.data?.error || `Commande refusée par AmarBoost (HTTP ${providerRes.status}).`;
-        const refundResult = await refundOrderAtomically(db, {
+        const refundResult = await refundOrderAtomically(db, FieldValue, {
           orderId,
           userId: user.uid,
           chargeUSD,

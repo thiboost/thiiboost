@@ -108,6 +108,25 @@ export function clearInMemoryAuthTokens(): void {
 }
 
 /**
+ * Returns a fresh Firebase ID token for Vercel serverless functions
+ * that verify the Google/Firebase user directly via Firebase Admin Auth.
+ */
+export async function getFreshFirebaseIdToken(): Promise<string | null> {
+  try {
+    if (auth.currentUser) {
+      const tok = await auth.currentUser.getIdToken();
+      if (tok) {
+        setInMemoryFirebaseToken(tok);
+        return tok;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return inMemoryFirebaseToken;
+}
+
+/**
  * Builds authenticated headers for all /api/* requests.
  */
 export function getAuthHeaders(extra?: Record<string, string>): Record<string, string> {

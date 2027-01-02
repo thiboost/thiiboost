@@ -23,7 +23,7 @@ import { Currency, WalletTransaction, UserAccount } from '../types';
 import { formatCurrency, formatDate } from '../lib/formatters';
 import { dispatchPaymentReceipt } from '../services/paymentEmailService';
 import { PaymentIcon } from './PaymentIcon';
-import { authFetch } from '../lib/authSession';
+import { authFetch, getFreshFirebaseIdToken } from '../lib/authSession';
 import { sanitizeSafeHttpUrl } from '../lib/urlSafety';
 
 export type AutoPaymentProviderId = 'saspay' | 'manual';
@@ -550,7 +550,7 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
         return;
       }
 
-      const res = await authFetch('/api/wallet/auto-checkout/create', {
+      let res = await authFetch('/api/wallet/auto-checkout/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -565,7 +565,47 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      let data = await res.json().catch(() => ({}));
+
+      // Vercel serverless fallback: call /api/saspay directly with a fresh Firebase ID token
+      if (res.status === 404 && selectedProvider.id === 'saspay') {
+        const idToken = await getFreshFirebaseIdToken();
+        if (!idToken) {
+          if (onRequireAuth) onRequireAuth();
+          throw new Error('Connexion Google requise pour initier un paiement SasPay.');
+        }
+        res = await fetch('/api/saspay', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            action: 'create',
+            amountXAF: effectiveFCFA,
+            currency: 'XAF',
+            country:
+              phoneEntry.country.code && phoneEntry.country.code.length === 2
+                ? phoneEntry.country.code
+                : 'CM',
+            phone: phoneEntry.normalizedE164,
+          }),
+        });
+        data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.checkout_url) {
+          data = {
+            ...data,
+            provider: 'saspay',
+            providerName: selectedProvider.shortLabel,
+            sig: '',
+            gateRedirectPath: data.checkout_url,
+            amountUSD: data.baseUSD,
+            bonusUSD: 0,
+            totalCreditedUSD: data.baseUSD,
+          };
+        }
+      }
+
       if (res.status === 401) {
         if (onRequireAuth) onRequireAuth();
         throw new Error('Votre session a expiré. Veuillez vous reconnecter pour continuer le paiement.');
@@ -617,7 +657,7 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
     setIsVerifyingStatus(true);
 
     try {
-      const res = await authFetch(
+      let res = await authFetch(
         `/api/wallet/auto-checkout/verify/${encodeURIComponent(activeCheckout.checkoutId)}`,
         {
           method: 'POST',
@@ -630,14 +670,56 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
         }
       );
 
-      const data = await res.json().catch(() => ({}));
+      let data = await res.json().catch(() => ({}));
+
+      // Vercel serverless fallback: verify payment directly with /api/saspay
+      if (res.status === 404 && activeCheckout.provider === 'saspay') {
+        const idToken = await getFreshFirebaseIdToken();
+        if (!idToken) {
+          if (onRequireAuth) onRequireAuth();
+          throw new Error('Connexion Google requise pour vérifier votre paiement.');
+        }
+        res = await fetch('/api/saspay', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            action: 'verify',
+            checkoutId: activeCheckout.checkoutId,
+            transactionId: referenceOverride || undefined,
+          }),
+        });
+        data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && data.status === 'CREDITED') {
+          const creditedUsd = Number(data.creditedUSD || activeCheckout.totalCreditedUSD || 0);
+          data = {
+            ...data,
+            credited: true,
+            amountUSD: creditedUsd,
+            transaction: {
+              id: data.providerTxId || activeCheckout.checkoutId,
+              type: 'Deposit',
+              amountUSD: creditedUsd,
+              amountLocal: activeCheckout.amountXAF,
+              currency: 'FCFA',
+              paymentMethod: 'SasPay',
+              status: 'Completed',
+              createdAt: new Date().toISOString(),
+              reference: data.providerTxId || activeCheckout.checkoutId,
+            },
+          };
+        }
+      }
+
       if (res.status === 401) {
         if (onRequireAuth) onRequireAuth();
         throw new Error('Votre session a expiré. Reconnectez-vous puis vérifiez votre paiement.');
       }
-      if (!res.ok) {
+      if (!res.ok && res.status !== 202) {
         throw new Error(
-          data.error || 'Paiement non encore confirmé.'
+          data.error || data.message || 'Paiement non encore confirmé.'
         );
       }
 

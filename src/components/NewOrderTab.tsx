@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { authFetch } from '../lib/authSession';
+import { authFetch, getFreshFirebaseIdToken } from '../lib/authSession';
 import { isSuperAdminAccount } from '../lib/subAdminUtils';
 import {
   Zap,
@@ -519,7 +519,7 @@ export const NewOrderTab: React.FC<NewOrderTabProps> = ({
         : typeof quantity === 'number'
         ? quantity
         : 0;
-      const res = await authFetch('/api/orders', {
+      let res = await authFetch('/api/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -537,7 +537,56 @@ export const NewOrderTab: React.FC<NewOrderTabProps> = ({
         }),
       });
 
-      const data = await res.json().catch(() => ({}));
+      let data = await res.json().catch(() => ({}));
+
+      // Vercel serverless fallback: call /api/amarboost directly with a fresh Firebase ID token
+      if (res.status === 404) {
+        const idToken = await getFreshFirebaseIdToken();
+        if (!idToken) {
+          if (onRequireAuth) onRequireAuth();
+          throw new Error('Connexion Google requise pour passer une commande.');
+        }
+        res = await fetch('/api/amarboost', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            action: 'add',
+            service: currentService.id,
+            link: targetLink.trim(),
+            quantity: orderQty,
+            comments: isCommentsService ? parsedComments.join('\n') : undefined,
+            runs: enableDripFeed ? dripRuns : undefined,
+            interval: enableDripFeed ? dripInterval : undefined,
+          }),
+        });
+        data = await res.json().catch(() => ({}));
+        if (res.ok && data.success) {
+          const orderObj = {
+            id: String(data.order || data.orderId),
+            providerOrderId: String(data.order || ''),
+            serviceId: currentService.id,
+            serviceName: currentService.name,
+            platform: currentService.platform,
+            link: targetLink.trim(),
+            quantity: orderQty,
+            charge: Number(data.chargeUSD || calculatedCostUSD),
+            startCount: 0,
+            remains: orderQty,
+            status: 'In Progress' as const,
+            createdAt: new Date().toISOString(),
+            refillEligible: Number(currentService.refillDays || 0) > 0,
+          };
+          data = {
+            ...data,
+            order: orderObj,
+            remainingBalanceUSD: data.newBalanceUSD,
+          };
+        }
+      }
+
       if (res.status === 401) {
         if (onRequireAuth) onRequireAuth();
         throw new Error('Votre session a expiré. Veuillez vous reconnecter pour valider votre commande.');

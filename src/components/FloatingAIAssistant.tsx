@@ -320,7 +320,7 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
     setChatLoading(true);
 
     try {
-      const res = await authFetch('/api/ai/chat', {
+      let res = await authFetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -344,13 +344,29 @@ export const FloatingAIAssistant: React.FC<FloatingAIAssistantProps> = ({
           },
         }),
       });
-      const data = await res.json();
+      let data = await res.json().catch(() => ({}));
+
+      // Vercel serverless fallback: call /api/gemini
+      if (res.status === 404) {
+        res = await fetch('/api/gemini', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: textToSend }),
+        });
+        data = await res.json().catch(() => ({}));
+        if (res.ok && data.success && typeof data.response === 'string') {
+          data = { ...data, reply: data.response };
+        } else if (!data.reply && data.error) {
+          data = { ...data, reply: data.error };
+        }
+      }
+
       const replyTime = getCurrentClockTime();
       const assistantMsg: ChatMessage = {
         id: `ai-${Date.now()}`,
         role: 'assistant',
         text: stripAsterisks(
-          data.reply || 'Réponse indisponible pour le moment. Réessayez.'
+          data.reply || data.error || 'Réponse indisponible pour le moment. Réessayez.'
         ),
         timestamp: replyTime,
         actions: Array.isArray(data.actions) ? data.actions : undefined,

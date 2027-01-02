@@ -46,6 +46,7 @@ import {
   authFetch,
   clearInMemoryAuthTokens,
   exchangeFirebaseUserForServerSession,
+  getFreshFirebaseIdToken,
   getInMemorySessionToken,
 } from './lib/authSession';
 import {
@@ -1753,7 +1754,8 @@ export default function App() {
       }
 
       const effectiveSig = sigParam || (savedCheckoutObj?.sig ? String(savedCheckoutObj.sig) : '');
-      if (!effectiveSig) {
+      const providerParamEarly = (params.get('payment_provider') || savedCheckoutObj?.provider || 'saspay').trim().toLowerCase();
+      if (!effectiveSig && providerParamEarly !== 'saspay') {
         pushNotification({
           type: 'info',
           title: 'Vérification impossible',
@@ -1781,22 +1783,77 @@ export default function App() {
 
       const verifyAutoReturn = async () => {
         try {
-          const verifyRes = await authFetch(
-            `/api/wallet/auto-checkout/verify/${encodeURIComponent(checkoutIdParam)}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                userId: currentUser.uid,
-                sig: effectiveSig,
-                sessionId,
-                transactionId,
-                reference,
-              }),
+          let verifyRes: Response | null = null;
+          let data: any = null;
+
+          if (effectiveSig) {
+            verifyRes = await authFetch(
+              `/api/wallet/auto-checkout/verify/${encodeURIComponent(checkoutIdParam)}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  userId: currentUser.uid,
+                  sig: effectiveSig,
+                  sessionId,
+                  transactionId,
+                  reference,
+                }),
+              }
+            );
+            data = await verifyRes.json().catch(() => null);
+          }
+
+          // Vercel serverless fallback: verify SasPay return directly via /api/saspay
+          if ((!verifyRes || verifyRes.status === 404) && providerParam.toLowerCase() === 'saspay') {
+            const idToken = await getFreshFirebaseIdToken();
+            if (idToken) {
+              verifyRes = await fetch('/api/saspay', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({
+                  action: 'verify',
+                  checkoutId: checkoutIdParam,
+                  transactionId: transactionId || reference || undefined,
+                }),
+              });
+              const sasData = await verifyRes.json().catch(() => null);
+              if (verifyRes.ok && sasData?.success && sasData?.status === 'CREDITED') {
+                const creditedUsd = Number(sasData.creditedUSD || savedCheckoutObj?.totalCreditedUSD || 0);
+                data = {
+                  success: true,
+                  credited: true,
+                  alreadyCredited: Boolean(sasData.alreadyCredited),
+                  amountUSD: creditedUsd,
+                  newBalanceUSD: sasData.newBalanceUSD,
+                  transaction: {
+                    id: sasData.providerTxId || checkoutIdParam,
+                    type: 'Deposit',
+                    amountUSD: creditedUsd,
+                    amountLocal: savedCheckoutObj?.amountXAF || Math.round(creditedUsd * 600),
+                    currency: 'FCFA',
+                    paymentMethod: 'SasPay',
+                    status: 'Completed',
+                    createdAt: new Date().toISOString(),
+                    reference: sasData.providerTxId || checkoutIdParam,
+                  },
+                };
+              } else if (verifyRes.status === 202) {
+                data = {
+                  success: true,
+                  credited: false,
+                  message: sasData?.message || 'Paiement encore en attente de confirmation par SasPay.',
+                };
+              } else {
+                data = sasData;
+              }
             }
-          );
-          const data = await verifyRes.json().catch(() => null);
-          if (verifyRes.ok && data?.success && data?.credited && data?.transaction) {
+          }
+
+          if (verifyRes && verifyRes.ok && data?.success && data?.credited && data?.transaction) {
             const baseBal = prevBalanceUSDRef.current !== null ? prevBalanceUSDRef.current : balanceUSD;
             const nextBal =
               typeof data.newBalanceUSD === 'number' && Number.isFinite(data.newBalanceUSD)

@@ -1,9 +1,7 @@
 import crypto from 'crypto';
-import { FieldValue } from 'firebase-admin/firestore';
 import {
   getAdminServices,
   verifyBearerUser,
-  parseRequestBody,
   parseRawRequestBody,
   sendJson,
   safeTimingEqual,
@@ -217,7 +215,7 @@ async function verifyPaymentDirectlyWithSasPay({ apiBaseUrl, apiKey, checkout, t
   };
 }
 
-async function creditCheckoutAtomically(db, { checkoutId, providerTxId, verification }) {
+async function creditCheckoutAtomically(db, FieldValue, { checkoutId, providerTxId, verification }) {
   const safeTxDocId = sanitizeDocId(`saspay_${providerTxId}`, 'saspay');
   const checkoutRef = db.collection('payment_checkouts').doc(checkoutId);
   const processedRef = db.collection('processed_payments').doc(safeTxDocId);
@@ -337,7 +335,7 @@ export default async function handler(req, res) {
     });
   }
 
-  const adminServices = getAdminServices();
+  const adminServices = await getAdminServices();
   if (!adminServices.configured || !adminServices.db) {
     return sendJson(res, 503, {
       success: false,
@@ -345,6 +343,7 @@ export default async function handler(req, res) {
     });
   }
   const db = adminServices.db;
+  const FieldValue = adminServices.FieldValue;
 
   try {
     let rawBody = '';
@@ -576,7 +575,7 @@ export default async function handler(req, res) {
         });
       }
 
-      const creditResult = await creditCheckoutAtomically(db, {
+      const creditResult = await creditCheckoutAtomically(db, FieldValue, {
         checkoutId,
         providerTxId: verification.providerTxId,
         verification,

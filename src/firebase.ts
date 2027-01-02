@@ -69,13 +69,21 @@ function createFirestoreInstance() {
 
 export const db = createFirestoreInstance();
 
-// Validate Firestore connectivity at startup without blocking initial render
+// Validate Firestore connectivity after initial page load settles and tab is visible
+let testConnectionInFlight = false;
+let hasConfirmedConnection = false;
+
 export async function testConnection(): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return false;
   }
+  if (testConnectionInFlight) {
+    return hasConfirmedConnection;
+  }
+  testConnectionInFlight = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    hasConfirmedConnection = true;
     return true;
   } catch (error) {
     const code = typeof error === 'object' && error !== null && 'code' in error
@@ -83,6 +91,7 @@ export async function testConnection(): Promise<boolean> {
       : '';
     // A permission-denied reply confirms the Firestore backend is reachable.
     if (code === 'permission-denied') {
+      hasConfirmedConnection = true;
       return true;
     }
     const msg = error instanceof Error ? error.message : String(error);
@@ -90,12 +99,36 @@ export async function testConnection(): Promise<boolean> {
       console.warn('Firestore connection temporarily unavailable — retrying automatically when online.');
     }
     return false;
+  } finally {
+    testConnectionInFlight = false;
   }
 }
+
 if (typeof window !== 'undefined') {
-  window.setTimeout(() => {
-    void testConnection();
-  }, 2500);
+  const scheduleConnectionCheck = () => {
+    if (hasConfirmedConnection) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+      return;
+    }
+    window.setTimeout(() => {
+      if (!hasConfirmedConnection && (typeof document === 'undefined' || document.visibilityState === 'visible')) {
+        void testConnection();
+      }
+    }, 1500);
+  };
+
+  if (document.readyState === 'complete') {
+    scheduleConnectionCheck();
+  } else {
+    window.addEventListener('load', scheduleConnectionCheck, { once: true });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !hasConfirmedConnection) {
+      scheduleConnectionCheck();
+    }
+  });
+
   window.addEventListener('online', () => {
     void testConnection();
   });

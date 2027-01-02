@@ -1,5 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
-import { parseRequestBody, sendJson } from './_lib/firebaseAdmin.js';
+import { parseRequestBody, sendJson } from './_lib/http.js';
 
 const MAX_INPUT_CHARS = 8000;
 const MAX_SYSTEM_CHARS = 2000;
@@ -48,6 +47,7 @@ export default async function handler(req, res) {
         ? body.systemInstruction.trim().slice(0, MAX_SYSTEM_CHARS)
         : "Tu es un assistant utile, clair et concis pour ThiBoost. Réponds dans la langue de l'utilisateur.";
 
+    const { GoogleGenAI } = await import('@google/genai');
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: {
@@ -86,7 +86,7 @@ export default async function handler(req, res) {
     const status = Number(err?.status) || 502;
     return sendJson(res, status >= 400 && status < 600 ? status : 502, {
       success: false,
-      error: 'Erreur lors de l’appel à l’API Gemini.',
+      error: `Erreur lors de l’appel à l’API Gemini : ${msg ? msg.slice(0, 180) : 'erreur inconnue'}.`,
     });
   }
 }
