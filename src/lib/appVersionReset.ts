@@ -352,9 +352,14 @@ export async function bootstrapAppVersionReset(): Promise<{ didReset: boolean; b
   return { didReset: true, buildId: currentBuildId };
 }
 
+let preferStaticVersionJson = false;
+
 async function fetchServerBuildId(): Promise<string | null> {
   try {
-    const res = await fetch(`/api/app/version?t=${Date.now()}`, {
+    const endpoint = preferStaticVersionJson
+      ? `/version.json?t=${Date.now()}`
+      : `/api/app/version?t=${Date.now()}`;
+    let res = await fetch(endpoint, {
       method: 'GET',
       cache: 'no-store',
       headers: {
@@ -362,6 +367,13 @@ async function fetchServerBuildId(): Promise<string | null> {
         Pragma: 'no-cache',
       },
     });
+    if (res.status === 404 && !preferStaticVersionJson) {
+      preferStaticVersionJson = true;
+      res = await fetch(`/version.json?t=${Date.now()}`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+    }
     if (!res.ok) return null;
     const data = await res.json().catch(() => null);
     if (isValidBuildId(data?.buildId)) {

@@ -54,8 +54,7 @@ const databaseId = config.firestoreDatabaseId && config.firestoreDatabaseId !== 
 
 function createFirestoreInstance() {
   const settings = {
-    experimentalForceLongPolling: true,
-    experimentalLongPollingOptions: { timeoutSeconds: 8 },
+    experimentalAutoDetectLongPolling: true,
     ignoreUndefinedProperties: true,
   };
   try {
@@ -130,7 +129,9 @@ if (typeof window !== 'undefined') {
   });
 
   window.addEventListener('online', () => {
-    void testConnection();
+    if (!hasConfirmedConnection) {
+      void testConnection();
+    }
   });
 }
 

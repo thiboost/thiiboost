@@ -260,7 +260,7 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
         const parsed = JSON.parse(saved);
         const createdMs = parsed?.createdAt ? new Date(parsed.createdAt).getTime() : 0;
         const isExpired = !createdMs || Date.now() - createdMs > 40 * 60 * 1000;
-        if (!isExpired && parsed?.checkoutId && parsed?.sig && parsed?.gateRedirectPath) {
+        if (!isExpired && parsed?.checkoutId && parsed?.gateRedirectPath && (parsed?.sig || parsed?.provider === 'saspay')) {
           return parsed;
         }
         sessionStorage.removeItem(ACTIVE_CHECKOUT_STORAGE_KEY);
@@ -436,9 +436,9 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
     [balanceUSD, clearStoredCheckout, currentUser, onDepositSuccess]
   );
 
-  // Poll server verification automatically when a redirect session has been launched
+  // Poll server verification automatically whenever an active checkout session exists
   useEffect(() => {
-    if (!activeCheckout?.redirectLaunched || !currentUser?.uid) return;
+    if (!activeCheckout || !currentUser?.uid) return;
     let active = true;
     let attempts = 0;
 
@@ -449,15 +449,59 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
       }
       attempts += 1;
       try {
-        const res = await authFetch(
-          `/api/wallet/auto-checkout/status/${encodeURIComponent(activeCheckout.checkoutId)}?userId=${encodeURIComponent(
-            currentUser.uid
-          )}&sig=${encodeURIComponent(activeCheckout.sig)}`
-        );
-        const data = await res.json().catch(() => null);
+        let res: Response | null = null;
+        let data: any = null;
+
+        if (activeCheckout.sig) {
+          res = await authFetch(
+            `/api/wallet/auto-checkout/status/${encodeURIComponent(activeCheckout.checkoutId)}?userId=${encodeURIComponent(
+              currentUser.uid
+            )}&sig=${encodeURIComponent(activeCheckout.sig)}`
+          );
+          data = await res.json().catch(() => null);
+        }
+
+        // Vercel serverless fallback: poll /api/saspay directly
+        if ((!res || res.status === 404) && activeCheckout.provider === 'saspay') {
+          const idToken = await getFreshFirebaseIdToken();
+          if (!idToken) return;
+          res = await fetch('/api/saspay', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              action: 'verify',
+              checkoutId: activeCheckout.checkoutId,
+            }),
+          });
+          const sasData = await res.json().catch(() => null);
+          if (res.ok && sasData?.success && sasData?.status === 'CREDITED') {
+            const creditedUsd = Number(sasData.creditedUSD || activeCheckout.totalCreditedUSD || 0);
+            data = {
+              credited: true,
+              alreadyCredited: Boolean(sasData.alreadyCredited),
+              amountUSD: creditedUsd,
+              newBalanceUSD: sasData.newBalanceUSD,
+              transaction: {
+                id: sasData.providerTxId || activeCheckout.checkoutId,
+                type: 'Deposit',
+                amountUSD: creditedUsd,
+                amountLocal: activeCheckout.amountXAF,
+                currency: 'FCFA',
+                paymentMethod: 'SasPay',
+                status: 'Completed',
+                createdAt: new Date().toISOString(),
+                reference: sasData.providerTxId || activeCheckout.checkoutId,
+              },
+            };
+          }
+        }
+
         if (!active) return;
 
-        if (res.ok && data?.credited && data?.transaction) {
+        if (res && res.ok && data?.credited && data?.transaction) {
           clearInterval(pollInterval);
           finalizeCreditedTransaction(
             data.transaction,
@@ -497,7 +541,9 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
       return;
     }
 
-    if (!phoneEntry.hasInput || !phoneEntry.isValid) {
+    // Only require a validated phone number for manual mobile money deposits;
+    // SasPay collects mobile money or card details directly on its checkout page.
+    if (selectedProvider.id === 'manual' && (!phoneEntry.hasInput || !phoneEntry.isValid)) {
       setCheckoutError(
         `Veuillez saisir un numéro de téléphone valide pour ${phoneEntry.country.name} (ex : ${phoneEntry.country.example}).`
       );
@@ -553,17 +599,17 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
       let res = await authFetch('/api/wallet/auto-checkout/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: selectedProvider.id,
-          userId: currentUser.uid,
-          userEmail: effectiveEmail,
-          phoneNumber: phoneEntry.normalizedE164,
-          detectedCountry: phoneEntry.country.name,
-          otp: orangeOtpInput.trim() || undefined,
-          amountFCFA: effectiveFCFA,
-          amountUSD: baseUSD,
-        }),
-      });
+          body: JSON.stringify({
+            provider: selectedProvider.id,
+            userId: currentUser.uid,
+            userEmail: effectiveEmail,
+            phoneNumber: phoneEntry.isValid ? phoneEntry.normalizedE164 : undefined,
+            detectedCountry: phoneEntry.country.name,
+            otp: orangeOtpInput.trim() || undefined,
+            amountFCFA: effectiveFCFA,
+            amountUSD: baseUSD,
+          }),
+        });
 
       let data = await res.json().catch(() => ({}));
 
@@ -588,7 +634,7 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
               phoneEntry.country.code && phoneEntry.country.code.length === 2
                 ? phoneEntry.country.code
                 : 'CM',
-            phone: phoneEntry.normalizedE164,
+            phone: phoneEntry.isValid ? phoneEntry.normalizedE164 : undefined,
           }),
         });
         data = await res.json().catch(() => ({}));
@@ -626,7 +672,7 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
         bonusUSD: data.bonusUSD || 0,
         totalCreditedUSD: data.totalCreditedUSD,
         amountXAF: data.amountXAF,
-        phoneNumber: phoneEntry.formattedDisplay,
+        phoneNumber: phoneEntry.isValid ? phoneEntry.formattedDisplay : undefined,
         createdAt: new Date().toISOString(),
         redirectLaunched: !isEmbeddedIframe,
       };
@@ -657,23 +703,27 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
     setIsVerifyingStatus(true);
 
     try {
-      let res = await authFetch(
-        `/api/wallet/auto-checkout/verify/${encodeURIComponent(activeCheckout.checkoutId)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: currentUser.uid,
-            sig: activeCheckout.sig,
-            reference: referenceOverride,
-          }),
-        }
-      );
+      let res: Response | null = null;
+      let data: any = {};
 
-      let data = await res.json().catch(() => ({}));
+      if (activeCheckout.sig) {
+        res = await authFetch(
+          `/api/wallet/auto-checkout/verify/${encodeURIComponent(activeCheckout.checkoutId)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId: currentUser.uid,
+              sig: activeCheckout.sig,
+              reference: referenceOverride,
+            }),
+          }
+        );
+        data = await res.json().catch(() => ({}));
+      }
 
       // Vercel serverless fallback: verify payment directly with /api/saspay
-      if (res.status === 404 && activeCheckout.provider === 'saspay') {
+      if ((!res || res.status === 404) && activeCheckout.provider === 'saspay') {
         const idToken = await getFreshFirebaseIdToken();
         if (!idToken) {
           if (onRequireAuth) onRequireAuth();
@@ -713,11 +763,11 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
         }
       }
 
-      if (res.status === 401) {
+      if (res && res.status === 401) {
         if (onRequireAuth) onRequireAuth();
         throw new Error('Votre session a expiré. Reconnectez-vous puis vérifiez votre paiement.');
       }
-      if (!res.ok && res.status !== 202) {
+      if (!res || (!res.ok && res.status !== 202)) {
         throw new Error(
           data.error || data.message || 'Paiement non encore confirmé.'
         );
@@ -947,7 +997,9 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
               3. Pays et numéro de téléphone
             </label>
             <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-              Choisissez le pays puis saisissez uniquement le numéro
+              {selectedProvider.id === 'manual'
+                ? 'Choisissez le pays puis saisissez le numéro utilisé'
+                : 'Optionnel pour carte bancaire (vous pouvez aussi renseigner sur SasPay)'}
             </span>
           </div>
 
@@ -1283,18 +1335,16 @@ export const AddFundsTab: React.FC<AddFundsTabProps> = ({
                 <ExternalLink className="w-4 h-4" />
               </a>
 
-              {activeCheckout.redirectLaunched && (
-                <button
-                  id="auto-checkout-verify-btn"
-                  type="button"
-                  onClick={() => handleCheckPlatformConfirmation()}
-                  disabled={isVerifyingStatus}
-                  className="inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-900 dark:text-white font-extrabold text-sm shadow-xs transition-all cursor-pointer"
-                >
-                  <RefreshCw className={`w-4 h-4 ${isVerifyingStatus ? 'animate-spin' : ''}`} />
-                  <span>{isVerifyingStatus ? 'Vérification...' : 'Vérifier mon paiement'}</span>
-                </button>
-              )}
+              <button
+                id="auto-checkout-verify-btn"
+                type="button"
+                onClick={() => handleCheckPlatformConfirmation()}
+                disabled={isVerifyingStatus}
+                className="inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-xl bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-60 text-slate-900 dark:text-white font-extrabold text-sm shadow-xs transition-all cursor-pointer"
+              >
+                <RefreshCw className={`w-4 h-4 ${isVerifyingStatus ? 'animate-spin' : ''}`} />
+                <span>{isVerifyingStatus ? 'Vérification...' : 'Vérifier mon paiement'}</span>
+              </button>
             </div>
           </div>
         )}

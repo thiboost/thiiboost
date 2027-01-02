@@ -19,17 +19,81 @@ const ALLOWED_SASPAY_HOSTS = [
   'checkout.saspay.me',
   'app.saspay.me',
 ];
+const CONFIRMED_SASPAY_STATUSES = new Set([
+  'PAID',
+  'SUCCESS',
+  'COMPLETED',
+  'APPROVED',
+  'CONFIRMED',
+  'SETTLED',
+]);
+
+function isConfirmedSasPayStatus(value) {
+  return CONFIRMED_SASPAY_STATUSES.has(String(value || '').trim().toUpperCase());
+}
+
+const DEFAULT_SASPAY_PAYMENT_LINK = 'https://link.saspay.me/mmzrf_zfa_k';
+
+function cleanEnvValue(value) {
+  let clean = String(value || '').trim();
+  if (
+    (clean.startsWith('"') && clean.endsWith('"')) ||
+    (clean.startsWith("'") && clean.endsWith("'"))
+  ) {
+    clean = clean.slice(1, -1).trim();
+  }
+  return clean;
+}
 
 function getSasPayConfig() {
-  const apiKey = String(process.env.SASPAY_API_KEY || '').trim();
-  const webhookSecret = String(process.env.SASPAY_WEBHOOK_SECRET || '').trim();
+  const rawKey = cleanEnvValue(process.env.SASPAY_API_KEY);
+  const parsedKeys = rawKey
+    .split(/[;\r\n,]+/)
+    .map((k) => cleanEnvValue(k))
+    .filter((k) => k.startsWith('sk_live_') || k.startsWith('sk_test_'));
+  const liveKey = parsedKeys.find((k) => k.startsWith('sk_live_'));
+  const apiKey = liveKey || parsedKeys[0] || rawKey;
+  const webhookSecret = cleanEnvValue(process.env.SASPAY_WEBHOOK_SECRET);
+  const paymentLink = cleanEnvValue(process.env.SASPAY_PAYMENT_LINK) || DEFAULT_SASPAY_PAYMENT_LINK;
   const defaultBase = apiKey.startsWith('sk_test_')
     ? 'https://sandbox-api.saspay.me/api/v1'
     : 'https://api.saspay.me/api/v1';
-  const apiBaseUrl = String(process.env.SASPAY_API_BASE_URL || defaultBase)
-    .trim()
-    .replace(/\/+$/, '');
-  return { apiKey, webhookSecret, apiBaseUrl };
+  const apiBaseUrl = (cleanEnvValue(process.env.SASPAY_API_BASE_URL) || defaultBase).replace(/\/+$/, '');
+  return { apiKey, webhookSecret, paymentLink, apiBaseUrl };
+}
+
+function extractSasPayError(sasData) {
+  if (!sasData || typeof sasData !== 'object') return '';
+  if (typeof sasData.message === 'string' && sasData.message.trim()) return sasData.message.trim();
+  if (typeof sasData.detail === 'string' && sasData.detail.trim()) return sasData.detail.trim();
+  if (typeof sasData.error === 'string' && sasData.error.trim()) return sasData.error.trim();
+  if (sasData.error && typeof sasData.error.message === 'string' && sasData.error.message.trim()) {
+    return sasData.error.message.trim();
+  }
+  if (sasData.errors && typeof sasData.errors === 'object') {
+    const firstKey = Object.keys(sasData.errors)[0];
+    if (firstKey) {
+      const val = sasData.errors[firstKey];
+      const msg = Array.isArray(val) ? val[0] : val;
+      if (typeof msg === 'string' && msg.trim()) return `${firstKey}: ${msg.trim()}`;
+    }
+  }
+  return '';
+}
+
+function buildSasPayPaymentLinkUrl(paymentLink, { amountXAF, baseUSD, currency, checkoutId, email, phone, returnUrl }) {
+  const target = new URL(paymentLink);
+  const formattedAmount = currency === 'USD' ? String(Number(baseUSD.toFixed(2))) : String(amountXAF);
+  target.searchParams.set('amount', formattedAmount);
+  target.searchParams.set('currency', currency);
+  target.searchParams.set('order_id', checkoutId);
+  target.searchParams.set('checkout_id', checkoutId);
+  target.searchParams.set('tx_ref', checkoutId);
+  if (email) target.searchParams.set('email', email);
+  if (phone) target.searchParams.set('phone', phone);
+  target.searchParams.set('return_url', returnUrl);
+  target.searchParams.set('redirect_url', returnUrl);
+  return target.toString();
 }
 
 function isAllowedSasPayUrl(rawUrl) {
@@ -84,7 +148,7 @@ async function verifyPaymentDirectlyWithSasPay({ apiBaseUrl, apiKey, checkout, t
     const status = String(payload?.status || '').toUpperCase();
     const txStatus = String(payload?.transaction_status || '').toUpperCase();
 
-    if (resp.ok && (status === 'PAID' || txStatus === 'SUCCESS')) {
+    if (resp.ok && (isConfirmedSasPayStatus(status) || isConfirmedSasPayStatus(txStatus))) {
       const metaCheckoutId = String(
         payload?.metadata?.checkoutId || payload?.external_reference || ''
       ).trim();
@@ -155,7 +219,7 @@ async function verifyPaymentDirectlyWithSasPay({ apiBaseUrl, apiKey, checkout, t
     const payload = apiData?.data || apiData || {};
     const status = String(payload?.status || '').toUpperCase();
 
-    if (resp.ok && status === 'SUCCESS') {
+    if (resp.ok && isConfirmedSasPayStatus(status)) {
       const metaCheckoutId = String(
         payload?.metadata?.checkoutId || payload?.external_reference || ''
       ).trim();
@@ -327,11 +391,12 @@ export default async function handler(req, res) {
     return res.status(204).end();
   }
 
-  const { apiKey, webhookSecret, apiBaseUrl } = getSasPayConfig();
-  if (!apiKey) {
+  const { apiKey, webhookSecret, paymentLink, apiBaseUrl } = getSasPayConfig();
+  const hasValidPaymentLink = Boolean(paymentLink && isAllowedSasPayUrl(paymentLink));
+  if (!apiKey && !hasValidPaymentLink) {
     return sendJson(res, 503, {
       success: false,
-      error: 'SASPAY_API_KEY non configurée côté serveur.',
+      error: 'SASPAY_API_KEY (ou SASPAY_PAYMENT_LINK) non configurée côté serveur.',
     });
   }
 
@@ -430,42 +495,83 @@ export default async function handler(req, res) {
       const returnUrl = `${baseUrl}/?payment_provider=saspay&payment_checkout=${encodeURIComponent(checkoutId)}`;
       const sasAmount = currency === 'USD' ? baseUSD : amountXAF;
 
-      const sasRes = await fetch(`${apiBaseUrl}/checkout-sessions/`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          amount: sasAmount.toFixed(2),
+      const customerEmail = user.email || 'client@thiboost.online';
+      const customerName = user.name || (user.email ? user.email.split('@')[0] : 'Client ThiBoost');
+
+      let checkoutUrl = '';
+      let providerSessionId = '';
+      let lastUpstreamError = '';
+
+      if (apiKey) {
+        const amountCandidates =
+          currency === 'USD'
+            ? [sasAmount.toFixed(2)]
+            : [sasAmount.toFixed(2), String(Math.round(sasAmount))];
+
+        for (let i = 0; i < amountCandidates.length; i += 1) {
+          const payload = {
+            amount: amountCandidates[i],
+            currency,
+            country,
+            description: `Recharge ThiBoost (${checkoutId})`,
+            customer_email: customerEmail,
+            customer_name: customerName,
+            return_url: returnUrl,
+            metadata: {
+              checkoutId,
+              userId: user.uid,
+            },
+          };
+          if (phone) {
+            payload.customer_phone = phone;
+          }
+
+          const sasRes = await fetch(`${apiBaseUrl}/checkout-sessions/`, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(12000),
+          });
+
+          const sasData = await sasRes.json().catch(() => null);
+          const sess = sasData?.data || sasData || {};
+          const candidateUrl = String(sess?.checkout_url || sess?.payment_link || '').trim();
+          if (sasRes.ok && candidateUrl && isAllowedSasPayUrl(candidateUrl)) {
+            checkoutUrl = candidateUrl;
+            providerSessionId = String(sess?.id || sess?.slug || '').trim();
+            break;
+          }
+
+          lastUpstreamError = extractSasPayError(sasData) || `HTTP ${sasRes.status}`;
+          if (sasRes.status !== 400 && sasRes.status !== 422) {
+            break;
+          }
+        }
+      }
+
+      if (!checkoutUrl && hasValidPaymentLink) {
+        checkoutUrl = buildSasPayPaymentLinkUrl(paymentLink, {
+          amountXAF,
+          baseUSD,
           currency,
-          country,
-          description: `Recharge ThiBoost (${checkoutId})`,
-          customer_email: user.email || 'client@thiboost.online',
-          customer_name: user.name || (user.email ? user.email.split('@')[0] : 'Client ThiBoost'),
-          customer_phone: phone,
-          return_url: returnUrl,
-          metadata: {
-            checkoutId,
-            userId: user.uid,
-          },
-        }),
-        signal: AbortSignal.timeout(12000),
-      });
+          checkoutId,
+          email: customerEmail,
+          phone,
+          returnUrl,
+        });
+        providerSessionId = checkoutId;
+      }
 
-      const sasData = await sasRes.json().catch(() => null);
-      const sess = sasData?.data || sasData || {};
-      const checkoutUrl = String(sess?.checkout_url || sess?.payment_link || '').trim();
-      const providerSessionId = String(sess?.id || sess?.slug || '').trim();
-
-      if (!sasRes.ok || !checkoutUrl || !isAllowedSasPayUrl(checkoutUrl)) {
+      if (!checkoutUrl || !isAllowedSasPayUrl(checkoutUrl)) {
         return sendJson(res, 502, {
           success: false,
           error:
-            sasData?.message ||
-            sasData?.error ||
-            'SasPay n’a pas retourné d’URL de paiement valide.',
+            lastUpstreamError ||
+            'SasPay n’a pas retourné d’URL de paiement valide. Vérifiez SASPAY_API_KEY sur Vercel.',
         });
       }
 
@@ -558,6 +664,13 @@ export default async function handler(req, res) {
           payloadData?.id ||
           ''
       ).trim();
+
+      if (!apiKey) {
+        return sendJson(res, 503, {
+          success: false,
+          error: 'SASPAY_API_KEY requise côté serveur pour vérifier et créditer ce paiement.',
+        });
+      }
 
       const verification = await verifyPaymentDirectlyWithSasPay({
         apiBaseUrl,

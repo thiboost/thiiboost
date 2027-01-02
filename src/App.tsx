@@ -1058,6 +1058,69 @@ export default function App() {
   }, [currentUser?.uid, currentUser?.phoneNumber]);
 
   const hasLoadedServicesRef = useRef(false);
+  const hasExpressBackendRef = useRef<boolean | null>(null);
+
+  const loadServicesFromVercelAmarBoost = useCallback(async () => {
+    try {
+      const abRes = await fetch('/api/amarboost', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'services' }),
+      });
+      if (!abRes.ok) return;
+      const abData = await abRes.json().catch(() => null);
+      if (!abData?.success || !Array.isArray(abData.services) || abData.services.length === 0) return;
+
+      const inferPlatform = (category: string, name: string): SMMService['platform'] => {
+        const text = `${category} ${name}`.toLowerCase();
+        if (text.includes('instagram') || text.includes('ig ')) return 'instagram';
+        if (text.includes('tiktok') || text.includes('tik tok')) return 'tiktok';
+        if (text.includes('youtube') || text.includes('yt ')) return 'youtube';
+        if (text.includes('facebook') || text.includes('fb ')) return 'facebook';
+        if (text.includes('telegram')) return 'telegram';
+        if (text.includes('twitter') || text.includes('x.com') || text.includes('tweet')) return 'twitter';
+        if (text.includes('whatsapp')) return 'whatsapp';
+        if (text.includes('spotify')) return 'spotify';
+        if (text.includes('soundcloud')) return 'soundcloud';
+        if (text.includes('linkedin')) return 'linkedin';
+        if (text.includes('discord')) return 'discord';
+        if (text.includes('twitch')) return 'twitch';
+        if (text.includes('snapchat')) return 'snapchat';
+        if (text.includes('threads')) return 'threads';
+        if (text.includes('pinterest')) return 'pinterest';
+        if (text.includes('kick')) return 'kick';
+        if (text.includes('audiomack')) return 'audiomack';
+        if (text.includes('traffic') || text.includes('website') || text.includes('seo')) return 'traffic';
+        return 'other';
+      };
+
+      const mapped: SMMService[] = abData.services.map((s: any) => {
+        const category = String(s.category || 'Autres');
+        const name = String(s.name || `Service #${s.service}`);
+        const hasRefill = Boolean(s.refill);
+        return {
+          id: Number(s.service),
+          name,
+          platform: inferPlatform(category, name),
+          category,
+          ratePer1kUSD: Number(s.rate || 0),
+          min: Number(s.min || 10),
+          max: Number(s.max || 100000),
+          averageTime: '0-1h',
+          guarantee: hasRefill ? 'Refill garanti' : 'Sans refill',
+          refillDays: hasRefill ? 30 : 0,
+          speed: 'Rapide',
+          description: name,
+          serviceType: String(s.type || 'Default'),
+        };
+      });
+
+      setServices(mapped);
+      hasLoadedServicesRef.current = true;
+    } catch {
+      // keep existing catalog if serverless call fails transiently
+    }
+  }, []);
 
   // Fetch initial data from server
   const fetchAllData = useCallback(async (isSilent = false) => {
@@ -1066,23 +1129,39 @@ export default function App() {
       setIsLoadingServices(true);
     }
     try {
+      // On Vercel serverless-only deployments, load catalog directly from /api/amarboost
+      if (hasExpressBackendRef.current === false) {
+        if (!hasLoadedServicesRef.current) {
+          await loadServicesFromVercelAmarBoost();
+        }
+        return;
+      }
+
       const userParam = currentUser?.uid ? `?userId=${encodeURIComponent(currentUser.uid)}` : '';
 
-      const [srvRes, ordRes, walRes, tckRes, abRes] = await Promise.all([
-        authFetch('/api/services').catch(() => null),
-        authFetch(`/api/orders${userParam}`).catch(() => null),
-        authFetch(`/api/wallet${userParam}`).catch(() => null),
-        authFetch('/api/tickets').catch(() => null),
-        authFetch('/api/amarboost/status').catch(() => null),
-      ]);
+      const srvRes = await authFetch('/api/services').catch(() => null);
+
+      if (srvRes?.status === 404) {
+        hasExpressBackendRef.current = false;
+        await loadServicesFromVercelAmarBoost();
+        return;
+      }
 
       if (srvRes?.ok) {
+        hasExpressBackendRef.current = true;
         const srvData = await srvRes.json().catch(() => null);
         if (srvData?.services) {
           setServices(srvData.services);
           hasLoadedServicesRef.current = true;
         }
       }
+
+      const [ordRes, walRes, tckRes, abRes] = await Promise.all([
+        authFetch(`/api/orders${userParam}`).catch(() => null),
+        authFetch(`/api/wallet${userParam}`).catch(() => null),
+        authFetch('/api/tickets').catch(() => null),
+        authFetch('/api/amarboost/status').catch(() => null),
+      ]);
 
       if (ordRes?.ok) {
         const ordData = await ordRes.json().catch(() => null);
@@ -1138,7 +1217,7 @@ export default function App() {
     } finally {
       setIsLoadingServices(false);
     }
-  }, [currentUser?.uid]);
+  }, [currentUser?.uid, loadServicesFromVercelAmarBoost]);
 
   useEffect(() => {
     fetchAllData();
@@ -2448,7 +2527,7 @@ export default function App() {
                 <span className="hidden sm:inline" aria-hidden="true">·</span>
                 <span>{isAdmin ? 'Espace Sécurisé' : 'Conçu & Opéré au Cameroun'}</span>
                 <span aria-hidden="true">·</span>
-                <span>© 2026 <span translate="no" className="notranslate">Thiboost NP</span></span>
+                <span>© 2027 <span translate="no" className="notranslate">Thiboost NP</span></span>
               </div>
             </div>
 

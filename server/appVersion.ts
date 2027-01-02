@@ -159,9 +159,7 @@ export function injectBuildIdIntoHtml(html: string, buildId: string): string {
 
   let updated = html;
 
-  if (updated.includes('__THIBOOST_BUILD_ID__')) {
-    updated = updated.replace(/__THIBOOST_BUILD_ID__/g, safeBuildId);
-  } else if (/<meta\s+name=["']thiboost-build-id["'][^>]*>/i.test(updated)) {
+  if (/<meta\s+name=["']thiboost-build-id["'][^>]*>/i.test(updated)) {
     updated = updated.replace(
       /<meta\s+name=["']thiboost-build-id["'][^>]*>/i,
       metaTag
@@ -170,12 +168,14 @@ export function injectBuildIdIntoHtml(html: string, buildId: string): string {
     updated = updated.replace('</head>', `    ${metaTag}\n  </head>`);
   }
 
-  if (/window\.__THIBOOST_BUILD_ID__\s*=\s*["'][^"']*["'];?/.test(updated)) {
-    updated = updated.replace(
-      /window\.__THIBOOST_BUILD_ID__\s*=\s*["'][^"']*["'];?/,
-      `window.__THIBOOST_BUILD_ID__="${safeBuildId}";`
-    );
-  } else if (updated.includes('</head>')) {
+  // Replace only quoted placeholder occurrences so JS identifier window.__THIBOOST_BUILD_ID__ is never corrupted
+  updated = updated.replace(/(content=["'])__THIBOOST_BUILD_ID__(["'])/g, `$1${safeBuildId}$2`);
+  updated = updated.replace(
+    /window\.__THIBOOST_BUILD_ID__\s*=\s*["'][^"']*["'];?/,
+    `window.__THIBOOST_BUILD_ID__="${safeBuildId}";`
+  );
+
+  if (!/window\.__THIBOOST_BUILD_ID__\s*=/.test(updated) && updated.includes('</head>')) {
     updated = updated.replace('</head>', `    ${scriptTag}\n  </head>`);
   }
 

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import {
   setSecurityHeaders,
   sendJson,
@@ -27,6 +28,111 @@ export const FIREBASE_DATABASE_ID =
       process.env.VITE_FIREBASE_DATABASE_ID ||
       'ai-studio-remixthiboostsoc-317f84c2-315a-4b62-8809-884f79de6159'
   ).trim();
+
+const GOOGLE_SECURETOKEN_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+let cachedCerts = null;
+let cachedCertsExpiresAt = 0;
+
+function base64UrlToBuffer(input) {
+  const normalized = String(input || '').replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return Buffer.from(padded, 'base64');
+}
+
+function parseMaxAgeSeconds(cacheControlHeader) {
+  const match = String(cacheControlHeader || '').match(/max-age=(\d+)/i);
+  const seconds = match ? Number(match[1]) : 3600;
+  return Number.isFinite(seconds) && seconds > 60 ? seconds : 3600;
+}
+
+async function getGoogleSecureTokenCerts(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cachedCerts && now < cachedCertsExpiresAt) {
+    return cachedCerts;
+  }
+
+  const resp = await fetch(GOOGLE_SECURETOKEN_CERTS_URL, {
+    method: 'GET',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!resp.ok) {
+    throw new Error(`Impossible de récupérer les certificats Google Auth (HTTP ${resp.status}).`);
+  }
+
+  const certs = await resp.json();
+  if (!certs || typeof certs !== 'object') {
+    throw new Error('Format de certificats Google Auth invalide.');
+  }
+
+  const maxAgeSec = parseMaxAgeSeconds(resp.headers.get('cache-control'));
+  cachedCerts = certs;
+  cachedCertsExpiresAt = now + maxAgeSec * 1000;
+  return cachedCerts;
+}
+
+/**
+ * Verifies a Firebase Auth ID token using Node.js built-in crypto against Google's
+ * official public X.509 certificates. Avoids importing firebase-admin/auth so Vercel
+ * Node 20/22 never fails with ERR_REQUIRE_ESM from jwks-rsa -> jose.
+ */
+async function verifyFirebaseIdTokenLocally(idToken, expectedProjectId) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) {
+    throw new Error('Format de jeton invalide.');
+  }
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const header = JSON.parse(base64UrlToBuffer(headerB64).toString('utf8'));
+  const payload = JSON.parse(base64UrlToBuffer(payloadB64).toString('utf8'));
+
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string' || !header.kid) {
+    throw new Error('En-tête de jeton invalide.');
+  }
+
+  let certs = await getGoogleSecureTokenCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem) {
+    certs = await getGoogleSecureTokenCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Certificat de signature introuvable.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const isSignatureValid = verifier.verify(certPem, base64UrlToBuffer(signatureB64));
+  if (!isSignatureValid) {
+    throw new Error('Signature de jeton invalide.');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+
+  if (payload.aud !== expectedProjectId) {
+    throw new Error('Audience du jeton invalide.');
+  }
+  if (payload.iss !== expectedIssuer) {
+    throw new Error('Émetteur du jeton invalide.');
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    throw new Error('Jeton expiré.');
+  }
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
+    throw new Error('Horodatage de jeton invalide.');
+  }
+  if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
+    throw new Error('Identifiant utilisateur du jeton invalide.');
+  }
+
+  return {
+    ...payload,
+    uid: payload.sub,
+  };
+}
 
 function parseServiceAccountFromEnv() {
   const rawJson = String(process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
@@ -60,8 +166,8 @@ function parseServiceAccountFromEnv() {
 let cachedServices = null;
 
 /**
- * Lazily loads firebase-admin modules inside the function handler so cold-start
- * or Node version issues return structured JSON errors instead of opaque 500 crashes.
+ * Lazily loads only firebase-admin/app and firebase-admin/firestore (never firebase-admin/auth)
+ * so cold starts work cleanly on both Node 20 and Node 22 without jwks-rsa/jose ESM conflicts.
  */
 export async function getAdminServices() {
   const serviceAccount = parseServiceAccountFromEnv();
@@ -71,47 +177,49 @@ export async function getAdminServices() {
     return cachedServices;
   }
 
+  if (!hasFullCredentials) {
+    return {
+      app: null,
+      auth: null,
+      db: null,
+      FieldValue: null,
+      configured: false,
+      projectId: FIREBASE_PROJECT_ID,
+      databaseId: FIREBASE_DATABASE_ID,
+      missingReason:
+        'Variables serveur Firebase Admin manquantes (configurez FIREBASE_SERVICE_ACCOUNT_KEY ou FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY dans Vercel).',
+    };
+  }
+
   try {
     const appMod = await import('firebase-admin/app');
-    const authMod = await import('firebase-admin/auth');
     const firestoreMod = await import('firebase-admin/firestore');
 
     const { initializeApp, getApps, getApp, cert } = appMod;
-    const { getAuth } = authMod;
     const { getFirestore, FieldValue } = firestoreMod;
 
     let app = getApps().length > 0 ? getApp() : null;
     if (!app) {
-      if (serviceAccount) {
-        app = initializeApp({
-          credential: cert(serviceAccount),
-          projectId: serviceAccount.projectId,
-        });
-      } else {
-        app = initializeApp({
-          projectId: FIREBASE_PROJECT_ID,
-        });
-      }
+      app = initializeApp({
+        credential: cert(serviceAccount),
+        projectId: serviceAccount.projectId,
+      });
     }
 
-    const auth = getAuth(app);
-    const db = hasFullCredentials
-      ? FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
+    const db =
+      FIREBASE_DATABASE_ID && FIREBASE_DATABASE_ID !== '(default)'
         ? getFirestore(app, FIREBASE_DATABASE_ID)
-        : getFirestore(app)
-      : null;
+        : getFirestore(app);
 
     cachedServices = {
       app,
-      auth,
+      auth: null,
       db,
       FieldValue,
-      configured: hasFullCredentials,
-      projectId: serviceAccount?.projectId || FIREBASE_PROJECT_ID,
+      configured: true,
+      projectId: serviceAccount.projectId || FIREBASE_PROJECT_ID,
       databaseId: FIREBASE_DATABASE_ID,
-      missingReason: hasFullCredentials
-        ? null
-        : 'Variables serveur Firebase Admin manquantes (configurez FIREBASE_SERVICE_ACCOUNT_KEY ou FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY dans Vercel).',
+      missingReason: null,
     };
 
     return cachedServices;
@@ -143,15 +251,11 @@ export async function verifyBearerUser(req) {
     throw err;
   }
 
-  const { auth, missingReason } = await getAdminServices();
-  if (!auth) {
-    const err = new Error(missingReason || "Service d'authentification serveur indisponible.");
-    err.status = 503;
-    throw err;
-  }
+  const serviceAccount = parseServiceAccountFromEnv();
+  const expectedProjectId = serviceAccount?.projectId || FIREBASE_PROJECT_ID;
 
   try {
-    const decoded = await auth.verifyIdToken(token);
+    const decoded = await verifyFirebaseIdTokenLocally(token, expectedProjectId);
     return {
       uid: decoded.uid,
       email: decoded.email || '',

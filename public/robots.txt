@@ -1,4 +1,4 @@
-# Thiboost NP (comthiboost.ai.studio) - Search Engine & AI Crawler Permissions
+# Thiboost NP (panel.thiboost.online) - Search Engine & AI Crawler Permissions
 # Allows Google, Bing, ChatGPT Search, Perplexity, Gemini, Claude, Meta AI, Applebot, DuckAssist, and Social Crawlers
 
 User-agent: *
@@ -82,4 +82,4 @@ Allow: /
 User-agent: WhatsApp
 Allow: /
 
-Sitemap: https://comthiboost.ai.studio/sitemap.xml
+Sitemap: https://panel.thiboost.online/sitemap.xml

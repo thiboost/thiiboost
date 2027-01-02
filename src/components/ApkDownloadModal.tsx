@@ -37,7 +37,7 @@ export const ApkDownloadModal: React.FC<ApkDownloadModalProps> = ({
   // Catch PWA beforeinstallprompt if available on mobile
   useEffect(() => {
     fetch('/api/app/apk-info')
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.sizeFormatted && data.sizeFormatted !== 'N/A') {
           setApkSizeText(data.sizeFormatted);

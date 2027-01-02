@@ -3774,20 +3774,6 @@ async function handleVerifyCheckoutRequest(
     return { statusCode: 403, body: { success: false, credited: false, error: 'Signature de session invalide.' } };
   }
 
-  // Strict security rule: NEVER credit without actual redirection
-  if (!rec.redirected) {
-    return {
-      statusCode: 403,
-      body: {
-        success: false,
-        credited: false,
-        requiresRedirect: true,
-        status: rec.status,
-        error: 'Redirection requise : aucun paiement ne peut être crédité sans passer par la page de paiement de la plateforme.',
-      },
-    };
-  }
-
   if (rec.credited && rec.transaction) {
     await ensureServerUserBalanceHydrated(rec.userId);
     return {
@@ -3975,7 +3961,8 @@ app.post('/api/wallet/payments/webhook/:provider', async (req: any, res) => {
       const evtName = String(payload?.event || '').toLowerCase();
       const data = payload?.data || {};
       const st = String(data?.status || '').toUpperCase();
-      if (evtName === 'transaction.success' || st === 'SUCCESS') {
+      const confirmedStatuses = new Set(['PAID', 'SUCCESS', 'COMPLETED', 'APPROVED', 'CONFIRMED', 'SETTLED']);
+      if (evtName === 'transaction.success' || evtName === 'payment.success' || confirmedStatuses.has(st)) {
         const txId = String(data?.id || '').trim();
         const txRef = String(data?.reference || txId).trim();
         let authoritativeData: any = null;
@@ -3997,7 +3984,7 @@ app.post('/api/wallet/payments/webhook/:provider', async (req: any, res) => {
             });
             const vJson: any = await vRes.json().catch(() => null);
             const vPayload = vJson?.data || vJson;
-            if (vRes.ok && String(vPayload?.status || '').toUpperCase() === 'SUCCESS') {
+            if (vRes.ok && confirmedStatuses.has(String(vPayload?.status || '').toUpperCase())) {
               verified = true;
               authoritativeData = vPayload;
             }

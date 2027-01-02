@@ -215,6 +215,19 @@ const ALLOWED_REDIRECT_HOSTS: Record<AutoPaymentProviderId, string[]> = {
   saspay: ['link.saspay.me', 'pay.saspay.me', 'saspay.me', 'checkout.saspay.me', 'app.saspay.me'],
 };
 
+const CONFIRMED_SASPAY_STATUSES = new Set([
+  'PAID',
+  'SUCCESS',
+  'COMPLETED',
+  'APPROVED',
+  'CONFIRMED',
+  'SETTLED',
+]);
+
+function isConfirmedSasPayStatus(value?: unknown): boolean {
+  return CONFIRMED_SASPAY_STATUSES.has(String(value || '').trim().toUpperCase());
+}
+
 export function isAllowedProviderRedirectUrl(provider: AutoPaymentProviderId, targetUrl: string): boolean {
   try {
     const parsed = new URL(targetUrl);
@@ -359,46 +372,58 @@ export async function initiatePlatformCheckout(params: {
       const sasAmountNumber = sasCurrency === 'USD' ? baseUSD : amountXAF;
 
       if (creds.apiConfigured && creds.apiKeys.length > 0) {
+        const amountCandidates =
+          sasCurrency === 'USD'
+            ? [sasAmountNumber.toFixed(2)]
+            : [sasAmountNumber.toFixed(2), String(Math.round(sasAmountNumber))];
+
         for (const candidateKey of creds.apiKeys) {
-          try {
-            const sasRes = await fetch(`${creds.apiBaseUrl}/checkout-sessions/`, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${candidateKey}`,
-                'Content-Type': 'application/json',
-                Accept: 'application/json',
-              },
-              body: JSON.stringify({
-                amount: sasAmountNumber.toFixed(2),
+          for (const candidateAmount of amountCandidates) {
+            try {
+              const payload: Record<string, any> = {
+                amount: candidateAmount,
                 currency: sasCurrency,
                 country: iso2,
                 description: `Recharge ThiBoost (${checkoutId})`,
                 customer_email: customerEmail,
                 customer_name: customerName,
-                customer_phone: cleanPhone || '',
                 return_url: returnUrl,
                 metadata: {
                   checkoutId,
                   userId: params.userId,
                 },
-              }),
-              signal: AbortSignal.timeout(8000),
-            });
+              };
+              if (cleanPhone) {
+                payload.customer_phone = cleanPhone;
+              }
 
-            const sasData: any = await sasRes.json().catch(() => null);
-            const sess = sasData?.data || sasData;
-            const checkoutUrl = String(sess?.checkout_url || sess?.payment_link || '').trim();
-            if (sasRes.ok && checkoutUrl && isAllowedProviderRedirectUrl('saspay', checkoutUrl)) {
-              redirectUrl = checkoutUrl;
-              providerRef = String(sess?.id || sess?.slug || checkoutId);
-              break;
+              const sasRes = await fetch(`${creds.apiBaseUrl}/checkout-sessions/`, {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${candidateKey}`,
+                  'Content-Type': 'application/json',
+                  Accept: 'application/json',
+                },
+                body: JSON.stringify(payload),
+                signal: AbortSignal.timeout(8000),
+              });
+
+              const sasData: any = await sasRes.json().catch(() => null);
+              const sess = sasData?.data || sasData;
+              const checkoutUrl = String(sess?.checkout_url || sess?.payment_link || '').trim();
+              if (sasRes.ok && checkoutUrl && isAllowedProviderRedirectUrl('saspay', checkoutUrl)) {
+                redirectUrl = checkoutUrl;
+                providerRef = String(sess?.id || sess?.slug || checkoutId);
+                break;
+              }
+              if (sasRes.status !== 400 && sasRes.status !== 422) {
+                break;
+              }
+            } catch {
+              // Try next amount format, next key, or fall back to official SasPay payment link below
             }
-            if (sasRes.status !== 401 && sasRes.status !== 403) {
-              break;
-            }
-          } catch {
-            // Try next key or fall back to official SasPay payment link below
           }
+          if (redirectUrl) break;
         }
       }
 
@@ -527,7 +552,7 @@ export async function verifyCheckoutWithPlatform(
             const st = String(payload?.status || '').toUpperCase();
             const txSt = String(payload?.transaction_status || '').toUpperCase();
 
-            if (resp.ok && (st === 'PAID' || txSt === 'SUCCESS')) {
+            if (resp.ok && (isConfirmedSasPayStatus(st) || isConfirmedSasPayStatus(txSt))) {
               const metaChk = String(payload?.metadata?.checkoutId || payload?.external_reference || '').trim();
               if (metaChk && metaChk !== checkout.checkoutId) {
                 return { confirmed: false, platformStatus: 'REF_MISMATCH', message: 'Session thiboostPay discordante.' };
@@ -576,7 +601,7 @@ export async function verifyCheckoutWithPlatform(
             if (resp.status === 401 || resp.status === 403) continue;
             const apiData: any = await resp.json().catch(() => null);
             const payload = apiData?.data || apiData;
-            if (resp.ok && String(payload?.status || '').toUpperCase() === 'SUCCESS') {
+            if (resp.ok && isConfirmedSasPayStatus(payload?.status)) {
               const metaChk = String(payload?.metadata?.checkoutId || payload?.external_reference || '').trim();
               const payloadSession = String(payload?.checkout_session || payload?.session_id || '').trim();
               const belongsToCheckout =
@@ -702,8 +727,8 @@ export function registerVerifiedWebhook(event: VerifiedWebhookEvent): AutoChecko
       Number.isFinite(event.amountXAF) &&
       event.amountXAF >= matched.amountXAF * 0.92);
 
-  // Strictly refuse crediting via webhook unless redirection occurred, ref is unused, and amount strictly matches
-  if (matched && matched.redirected && !matched.credited && hasValidUSD && hasValidXAF) {
+  // Strictly refuse crediting via webhook unless signature is verified, ref is unused, and amount strictly matches
+  if (matched && !matched.credited && hasValidUSD && hasValidXAF) {
     matched.platformConfirmed = true;
     matched.platformConfirmedAt = new Date().toISOString();
     matched.platformStatus = 'WEBHOOK_CONFIRMED';
@@ -737,10 +762,6 @@ export function finalizeAutoCheckoutCredit(params: {
   newBalanceUSD?: number;
 } {
   const { checkout, platformTxId, platformStatus } = params;
-
-  if (!checkout.redirected) {
-    throw new Error('Redirection de paiement obligatoire avant tout crédit.');
-  }
 
   if (!Number.isFinite(checkout.baseUSD) || checkout.baseUSD <= 0 || !Number.isFinite(checkout.totalCreditedUSD) || checkout.totalCreditedUSD <= 0) {
     throw new Error('Montant de session de paiement invalide.');

@@ -100,36 +100,40 @@ export const ReferralTab: React.FC<ReferralTabProps> = ({
 
       // Listen directly to user document in Firestore for real-time balance
       const userRef = doc(db, 'users', currentUser.uid);
-      const unsub = onSnapshot(userRef, (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          if (!data.referralCode) {
-            updateDoc(userRef, { referralCode: generated }).catch(() => {});
-          } else {
-            setReferralCode(data.referralCode);
+      const unsub = onSnapshot(
+        userRef,
+        (snap) => {
+          if (snap.exists()) {
+            const data = snap.data();
+            if (!data.referralCode) {
+              updateDoc(userRef, { referralCode: generated }).catch(() => {});
+            } else {
+              setReferralCode(data.referralCode);
+            }
+            if (data.referralEarningsUSD !== undefined) setReferralEarnings(data.referralEarningsUSD);
+            if (data.referralTotalWithdrawnUSD !== undefined) setTotalWithdrawnUSD(data.referralTotalWithdrawnUSD);
+
+            const liveEarnings = data.referralEarningsUSD || 0;
+            const liveWithdrawn = data.referralTotalWithdrawnUSD || 0;
+            const liveWithdrawable = data.referralWithdrawableUSD !== undefined
+              ? data.referralWithdrawableUSD
+              : Math.max(0, liveEarnings - liveWithdrawn);
+            setWithdrawableUSD(liveWithdrawable);
+
+            if (data.referralsCount !== undefined) setReferralsCount(data.referralsCount);
+            if (Array.isArray(data.referralHistory)) setReferralHistory(data.referralHistory);
+            if (Array.isArray(data.referralWithdrawals)) setWithdrawalsHistory(data.referralWithdrawals);
+            if (data.referredBy) setSponsorSaved(true);
           }
-          if (data.referralEarningsUSD !== undefined) setReferralEarnings(data.referralEarningsUSD);
-          if (data.referralTotalWithdrawnUSD !== undefined) setTotalWithdrawnUSD(data.referralTotalWithdrawnUSD);
-
-          const liveEarnings = data.referralEarningsUSD || 0;
-          const liveWithdrawn = data.referralTotalWithdrawnUSD || 0;
-          const liveWithdrawable = data.referralWithdrawableUSD !== undefined
-            ? data.referralWithdrawableUSD
-            : Math.max(0, liveEarnings - liveWithdrawn);
-          setWithdrawableUSD(liveWithdrawable);
-
-          if (data.referralsCount !== undefined) setReferralsCount(data.referralsCount);
-          if (Array.isArray(data.referralHistory)) setReferralHistory(data.referralHistory);
-          if (Array.isArray(data.referralWithdrawals)) setWithdrawalsHistory(data.referralWithdrawals);
-          if (data.referredBy) setSponsorSaved(true);
-        }
-      });
+        },
+        (err) => console.warn('Referral snapshot note:', err)
+      );
 
       return () => unsub();
     } else {
       setReferralCode('TB-INVITE');
     }
-  }, [currentUser]);
+  }, [currentUser?.uid]);
 
   // Calculated values in FCFA
   const withdrawableXAF = Math.max(0, Math.round(withdrawableUSD * XAF_PER_USD));
